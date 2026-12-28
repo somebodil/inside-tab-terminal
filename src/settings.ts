@@ -11,6 +11,8 @@ export interface Settings {
 	shellWindows: string;
 	shellLinux: string;
 	folder: 'vault' | 'file';
+	// How long the terminals of a closed tab wait for it, in minutes.
+	keepMinutes: number;
 	runCommands: string;
 
 	// Keys, as keys.ts reads them.
@@ -21,10 +23,14 @@ export interface Settings {
 	previousKeys: string;
 	higherKeys: string;
 	lowerKeys: string;
+	maximizeKeys: string;
 	findKeys: string;
 	runKeys: string;
 	runTextKeys: string;
 }
+
+/** The most minutes that the terminals of a closed tab wait: a day. */
+export const LONGEST = 24 * 60;
 
 export const DEFAULT_SETTINGS: Settings = {
 	fontSize: 14,
@@ -34,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	shellWindows: '',
 	shellLinux: '',
 	folder: 'vault',
+	keepMinutes: 30,
 	runCommands: [
 		'py: python3 {file}',
 		'js, mjs, cjs, ts, mts: node {file}',
@@ -55,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	previousKeys: 'Ctrl+Shift+PageUp',
 	higherKeys: 'Ctrl+Shift+Up',
 	lowerKeys: 'Ctrl+Shift+Down',
+	maximizeKeys: 'Ctrl+Shift+\'',
 	findKeys: 'Ctrl+Shift+F',
 	// Elsewhere Ctrl+R is a key of many an editor.
 	runKeys: Platform.isMacOS ? 'Shift+F10, Ctrl+R' : 'Shift+F10',

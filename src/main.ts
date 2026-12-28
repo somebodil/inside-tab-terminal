@@ -28,6 +28,7 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 		this.command({ id: 'find', name: 'Find in the terminal', callback: () => this.panes.find() });
 		this.command({ id: 'higher', name: 'Make the terminal higher', repeatable: true, callback: () => this.panes.resize(1) });
 		this.command({ id: 'lower', name: 'Make the terminal lower', repeatable: true, callback: () => this.panes.resize(-1) });
+		this.command({ id: 'maximize', name: 'Maximize the terminal, or give it back its height', callback: () => void this.panes.maximize() });
 		const keys = this.app.scope.register(null, null, (evt) => {
 			if (isOneOf(evt, this.settings.toggleKeys)) void this.panes.toggle();
 			else if (isOneOf(evt, this.settings.runTextKeys)) this.runText();

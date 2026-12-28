@@ -8,11 +8,11 @@ const MODIFIERS: Record<string, string> = {
 	ctrl: 'ctrl', control: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', cmd: 'cmd', command: 'cmd', meta: 'cmd', win: 'cmd',
 };
 
-// With Shift they type { and }.
-const BRACKETS: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };
+// With Shift they type {, } and ".
+const SIGNS: Record<string, string> = { BracketLeft: '[', BracketRight: ']', Quote: '\'' };
 
-// As they are printed on the keys.
-const ARROWS: Record<string, string> = { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright' };
+// As they are printed on the keys, or typed with Shift.
+const NAMES: Record<string, string> = { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright', '"': '\'' };
 
 /** Keys that Obsidian has for a command, as far as it is needed here. */
 export interface HotkeyLike {
@@ -39,10 +39,10 @@ export function isHotkey(press: KeyPress, named: string, hotkeys: readonly Hotke
 export function isOneOf(press: KeyPress, keys: string): boolean {
 	const held = heldIn(press);
 	// A letter by its key on the keyboard: with Korean input, T types ㅅ.
-	const pressed = (/^(?:Key|Digit)(.)$/.exec(press.code)?.[1] ?? BRACKETS[press.code] ?? press.key).toLowerCase();
+	const pressed = (/^(?:Key|Digit)(.)$/.exec(press.code)?.[1] ?? SIGNS[press.code] ?? press.key).toLowerCase();
 	return keys.split(',').some((key) => {
 		const parts = key.trim().toLowerCase().split('+');
 		const base = parts.pop()!;
-		return (ARROWS[base] ?? base) === pressed && parts.map((part) => MODIFIERS[part.trim()] ?? part).sort().join() === held;
+		return (NAMES[base] ?? base) === pressed && parts.map((part) => MODIFIERS[part.trim()] ?? part).sort().join() === held;
 	});
 }

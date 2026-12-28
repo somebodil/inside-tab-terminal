@@ -3,7 +3,7 @@ import type { App, Plugin, SettingDefinition, SettingDefinitionItem } from 'obsi
 import { hotkeysOf } from './hotkeys';
 import type { PluginCommand } from './hotkeys';
 import { DEFAULT_SHELLS } from './panes';
-import { DEFAULT_SETTINGS } from './settings';
+import { DEFAULT_SETTINGS, LONGEST } from './settings';
 import type { Settings } from './settings';
 
 /** The plugin, as far as the settings tab needs it. */
@@ -30,6 +30,7 @@ const KEYS = [
 	text('previousKeys', 'In a terminal: the one before', 'On Windows and Linux, Ctrl+PageUp goes to the tab of Obsidian before.'),
 	text('higherKeys', 'In a terminal: make it higher', 'The line above it can also be dragged.'),
 	text('lowerKeys', 'In a terminal: make it lower', 'The line above it can also be dragged.'),
+	text('maximizeKeys', 'In a terminal: give it all of the tab, or the height that it had', 'The note is covered, and stays as it is.'),
 	text('findKeys', 'In a terminal: find', 'Empty to leave the key to the shell.'),
 	text('runKeys', 'Run the file in the terminal', 'In a terminal these keys go to the shell.'),
 	text('runTextKeys', 'Run the selected text or the line in the terminal', 'In a terminal these keys go to the shell.'),
@@ -52,6 +53,11 @@ const GROUPS = [
 			name: 'Folder of a new terminal',
 			desc: 'Where the shell starts.',
 			control: { type: 'dropdown', key: 'folder', defaultValue: DEFAULT_SETTINGS.folder, options: { vault: 'The vault', file: 'The folder of the open file' } },
+		},
+		{
+			name: 'Minutes that the terminals of a closed tab wait for it',
+			desc: `What runs in them goes on, out of sight, and they come back when Obsidian opens the tab again, with "Undo close tab". Then they end. 0 to end them with the tab, at most ${LONGEST}. A change is for tabs that are closed from then on.`,
+			control: { type: 'number', key: 'keepMinutes', defaultValue: DEFAULT_SETTINGS.keepMinutes, min: 0, max: LONGEST, step: 1 },
 		},
 		{
 			name: 'Commands that run a file',

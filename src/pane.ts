@@ -1,5 +1,5 @@
-import { setIcon } from 'obsidian';
-import type { WorkspaceLeaf } from 'obsidian';
+import { FileView, setIcon } from 'obsidian';
+import type { TFile, WorkspaceLeaf } from 'obsidian';
 import { FindBar } from './find-bar';
 import type { Session } from './session';
 
@@ -36,6 +36,8 @@ export class Pane {
 	private readonly tabs: Tab[] = [];
 	private current: Tab | undefined;
 	private height = 0;
+	// What it covers while it has all of the tab.
+	private covered: TFile | string | null = null;
 	private readonly strip: HTMLElement;
 	private readonly plus: HTMLElement;
 	private readonly screens: HTMLElement;
@@ -67,6 +69,30 @@ export class Pane {
 		return this.closing.signal;
 	}
 
+	/** Whether it has all of its tab, over what that shows. */
+	get maximized(): boolean {
+		return this.el.hasClass('is-maximized');
+	}
+
+	/** Gives it all of its tab, or the height that it had. */
+	maximize(maximized: boolean): void {
+		this.el.toggleClass('is-maximized', maximized);
+		this.covered = this.showing;
+	}
+
+	/** Lets what the tab shows be seen when that is something else than what was covered. */
+	uncover(): void {
+		const { showing } = this;
+		if (this.maximized && showing && showing !== this.covered) this.maximize(false);
+	}
+
+	/** The file that its tab shows, or the kind of a view without one; null when it is empty or still loads. */
+	private get showing(): TFile | string | null {
+		const { view } = this.leaf;
+		if (view instanceof FileView) return view.file;
+		return view.getViewType() === 'empty' ? null : view.getViewType();
+	}
+
 	/** Whether one is in it, be it in a terminal or in the field to find words. Each window has a place of its own that one was last in. */
 	hasFocus(): boolean {
 		return this.el.doc === activeDocument && this.el.contains(activeDocument.activeElement);
@@ -91,9 +117,36 @@ export class Pane {
 		if (parent && this.el.parentElement !== parent) parent.append(this.el);
 	}
 
-	/** One more terminal, which is then the one that is seen. */
-	add(session: Session): void {
-		let number = 1;
+	/** Takes it out of the page, as its tab is closed. The window of the tab may be closed as well, so it goes into that of another page. */
+	leave(page: Document): void {
+		for (const session of this.sessions) session.leave();
+		this.el.remove();
+		this.find.close();
+		page.adoptNode(this.el);
+		for (const session of this.sessions) session.moved();
+	}
+
+	/** Takes over the terminals of a pane that left, as they were, beside those that it has itself by now. */
+	take(from: Pane): void {
+		if (this.tabs.length === 0) {
+			this.show(from.shown);
+			this.el.toggleClass('is-sized', from.el.hasClass('is-sized'));
+			this.setHeight(from.height);
+			this.el.toggleClass('is-maximized', from.maximized);
+			this.covered = from.covered;
+		}
+		const seen = from.session;
+		for (const { session, number } of from.tabs.splice(0)) {
+			this.add(session, number);
+			// One whose tab was closed before it had a screen.
+			void session.open();
+		}
+		if (seen) this.select(seen);
+		from.close();
+	}
+
+	/** One more terminal, which is then the one that is seen; with the number that it had, if that is free. */
+	add(session: Session, number = 1): void {
 		while (this.tabs.some((tab) => tab.number === number)) number++;
 		const el = createDiv({ cls: 'inside-tab-terminal-tab' });
 		el.createSpan({ text: `Terminal ${number}` });
@@ -194,6 +247,9 @@ export class Pane {
 
 	/** Gives it a height that one chose. In a tab without a file it has all of the tab until then, and again above the highest one. */
 	private give(height: number): void {
+		// Out of all of the tab it only gets lower.
+		if (this.maximized && height > MOST) return;
+		this.maximize(false);
 		this.el.toggleClass('is-sized', height <= MOST);
 		this.setHeight(Math.max(LEAST, Math.min(MOST, height)));
 	}

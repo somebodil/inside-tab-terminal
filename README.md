@@ -1,11 +1,13 @@
 # inside-tab-terminal
 
-A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the note above, the terminal below. It belongs to the tab. It goes where the tab goes, stays when another file comes into the tab, and ends when the tab is closed. For computers only: the app of a phone or a tablet cannot start programs.
+A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the note above, the terminal below. It belongs to the tab. It goes where the tab goes, stays when another file comes into the tab, and is back when a tab that you closed is opened again. For computers only: the app of a phone or a tablet cannot start programs.
 
 - **Alt+F12** opens a terminal in the tab you work in, and goes to it. Alt+F12 in the terminal hides it, and what runs in it goes on. On most Macs F12 needs the Fn key as well.
 - **A tab can have several terminals,** in tabs of their own, in a row above them.
 - **An empty tab** becomes a terminal and nothing else, until you open a file in it or drag the terminal lower.
 - **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. So do two commands, and Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal. The next terminal opens as high, also after a restart; each computer keeps its own height.
+- **Ctrl+Shift+'** gives the terminal all of the tab, over the note, and once more the height that it had.
+- **Close a tab, and its terminals wait for it** for 30 minutes, out of sight, and what runs in them goes on. Open the tab again with the key of Obsidian for it, Cmd+Shift+T on a Mac and Ctrl+Shift+T elsewhere, and they are as they were. See [Closed tabs](#closed-tabs).
 - **Shift+F10** (on a Mac also Ctrl+R) saves the file of the tab and runs it, with the command that the settings have for its extension.
 - **Shift+F9** runs the text that is selected in the note, or the line that the cursor is in. You stay in the note. When a program has the whole screen, such as an editor or a chat with an AI, the text goes into it without Enter, for you to look at first.
 - **Find in the terminal** with Ctrl+Shift+F: Enter goes to older places, Shift+Enter to newer ones, Esc back to the terminal.
@@ -26,13 +28,27 @@ A letter of Korean has the room of two letters of English, and few fonts for a t
 | The next one, the one before | Ctrl+Shift+PageDown, Ctrl+Shift+PageUp |
 | Find | Ctrl+Shift+F |
 | Higher, lower | Ctrl+Shift+Up, Ctrl+Shift+Down |
+| All of the tab, and back | Ctrl+Shift+' |
 | Hide it | Alt+F12 |
 
-The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, and its terminals with it. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
+A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, or run a line of the note. The next terminal opens as high as the last one was before.
+
+The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, with its terminals. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
 
 Every key can be changed in the settings of the plugin. Or give its commands keys of your own under **Settings → Hotkeys**, as with any command: the same key then works in the note and in the terminal, at once, so that one key shows the terminal and hides it. Keys that you give there to other commands stay with the shell. The settings of the plugin say which of its commands have keys there.
 
 In the settings you can also change the font, the shell of each system (on a Mac, your login shell unless you name another), the folder it starts in, and the commands that run a file.
+
+## Closed tabs
+
+The terminals of a tab that you close go on out of sight, with all that runs in them. When Obsidian opens the tab again (its command **Undo close tab**), they are back: what they showed, what they printed meanwhile, the one you were in, their height, and whether they were hidden or had all of the tab. The cursor is in the note, when that is seen.
+
+- They wait for 30 minutes. The settings have another time, up to a day, or 0 to end them with the tab.
+- To end one at once, close it before the tab, with Ctrl+Shift+W.
+- On Windows and Linux, press Ctrl+Shift+T in the note or in an empty tab: in a terminal it opens one more terminal.
+- Only the tab that you closed gets them back. The same note in a new tab has none.
+- Obsidian remembers the last ten tabs that you closed, and none that were empty. The terminals of others end with the tab.
+- They all end when you quit Obsidian or turn the plugin off. After a restart there is nothing to bring back.
 
 ## Installation
 
@@ -42,7 +58,7 @@ By hand: put `main.js`, `manifest.json` and `styles.css` of a [release](https://
 
 ## What it reaches outside the vault
 
-A terminal starts a shell of your computer when you open it. What you run there has your rights, as in any other terminal: it can read and change files outside the vault, and use the network. The plugin itself uses no network and collects nothing, and without a terminal open it starts no program.
+A terminal starts a shell of your computer when you open it. What you run there has your rights, as in any other terminal: it can read and change files outside the vault, and use the network. The plugin itself uses no network and collects nothing, and without a terminal open it starts no program. What runs in the terminals of a tab goes on for a while after you close the tab: see [Closed tabs](#closed-tabs).
 
 It uses the clipboard only when you copy or paste, and opens your browser only when you click an address with Cmd or Ctrl. What is pasted, dropped or sent to the terminal from a note loses the signs that control a terminal, so a text cannot press keys of its own.
 
@@ -75,7 +91,7 @@ The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault 
 
 - `terminal.mjs`: what the plugin does.
 - `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts. Its pictures are in the work folder.
-- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, many terminals, and what is left when Obsidian is killed.
+- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.
 

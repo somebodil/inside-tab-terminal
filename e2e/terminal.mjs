@@ -15,10 +15,11 @@ write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34 };
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, O: 79 };
 const HELD = MAC ? 4 : 2;
 // The keys of a terminal, the same on every system
 const [FIND, NEW, CLOSE, NEXT, PREVIOUS, UP, DOWN] = ["f", "t", "w", "PageDown", "PageUp", "ArrowUp", "ArrowDown"].map((key) => [key, ["Ctrl", "Shift"]]);
+const MAXIMIZE = ['"', ["Ctrl", "Shift"], "Quote"];
 // The key as it types; `code` for one that types something else than what is printed on it
 const press = async (page, key, mods = [], code = null) => {
   const modifiers = mods.reduce((sum, mod) => sum | { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 }[mod], 0);
@@ -271,6 +272,172 @@ const height = async () => {
   await focusTerminal();
 };
 
+// All of the tab, and back
+const maximizing = async () => {
+  const run = (id) => page.eval(`(async () => { app.commands.executeCommandById("${id}"); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  // The state, and whether something of what the tab shows comes through
+  const look = async () => ({ ...await state(), ...await page.eval(`(() => {
+    const pane = ${PANE}, box = app.workspace.getMostRecentLeaf().containerEl.getBoundingClientRect(), at = [0.02, 0.2, 0.5, 0.98].map((y) => document.elementFromPoint(box.x + box.width / 2, box.y + box.height * y));
+    return { all: !!pane && at.every((el) => pane.el.contains(el)), given: pane?.height, rows: pane?.session?.terminal?.rows, bar: pane?.el.querySelector(".inside-tab-terminal-tabs").getBoundingClientRect().height > 10 };
+  })()`) });
+  const full = (s) => s.all && s.part > 0.99 && s.shown && s.bar;
+  const normal = (s, to) => !s.all && s.shown && Math.abs(s.part - to.part) < 0.01;
+  await open("a.md");
+  if (!(await state()).shown) { await press(page, "F12", ["Alt"]); await shows(PROMPT); }
+  await focusTerminal();
+  const before = await look(), saved = await page.eval(`app.loadLocalStorage("${ID}-height")`);
+  await press(page, ...MAXIMIZE);
+  await enter(WINDOWS ? "cls; $Host.UI.RawUI.WindowSize.Height" : "clear; stty size");
+  await sleep(600);
+  const most = await look(), told = await screen();
+  await page.screenshot(join(work, "maximized.png"));
+  check("Ctrl+Shift+' gives the terminal all of the tab, with the tabs of the terminals, and the shell knows", full(most) && most.inTerminal && most.rows > before.rows && most.file === "a.md" && new RegExp(`(^|\n)${most.rows}\\b`).test(told.text), { before, most, told });
+  await press(page, ...MAXIMIZE);
+  const back = await look();
+  check("the same key gives it back the height that it had, which is the one that is kept", normal(back, before) && back.inTerminal && back.rows === before.rows && back.given === before.given && await page.eval(`app.loadLocalStorage("${ID}-height")`) === saved, { before, back, saved });
+  // On a keyboard with other letters the key types something else
+  await press(page, "Ä", MAXIMIZE[1], "Quote");
+  const other = await look();
+  await press(page, ...FIND);
+  await press(page, ...MAXIMIZE);
+  const found = await finding(), field = await look();
+  await press(page, "Escape");
+  check("it is the same key on another keyboard, and in the field to find words", full(other) && normal(field, before) && found.inField, { other, field, found });
+  if (!WINDOWS) {
+    await enter("printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'");
+    await sleep(500);
+    await press(page, ...MAXIMIZE);
+    const vim = await look();
+    await press(page, ...MAXIMIZE);
+    await press(page, "Enter");
+    check("and while a program has the whole screen", full(vim) && normal(await look(), before), vim);
+  }
+
+  // Hidden, other terminals, a window of another size
+  await press(page, ...MAXIMIZE);
+  await press(page, "F12", ["Alt"]);
+  const hidden = await look();
+  await press(page, "F12", ["Alt"]);
+  const shown = await look();
+  check("hidden, one is in the note, and shown again it has all of the tab", !hidden.shown && hidden.inNote && full(shown) && shown.inTerminal, { hidden, shown });
+  await press(page, ...NEW);
+  await shows(PROMPT);
+  const two = await look();
+  await press(page, ...PREVIOUS);
+  const first = await look();
+  await press(page, ...NEXT);
+  await press(page, ...CLOSE);
+  const one = await look();
+  check("it stays so with one terminal more, another one and one less", full(two) && two.names.length === 2 && full(first) && first.names[0].endsWith("*") && full(one) && one.names.length === 1 && one.inTerminal, { two, first, one });
+  await page.eval(`(async () => { app.workspace.leftSplit[app.workspace.leftSplit.collapsed ? "expand" : "collapse"](); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  const sized = await look(), columns = (await screen()).columns;
+  check("in a tab of another size as well", full(sized) && columns !== told.columns, { sized, columns });
+
+  // Lower, by a key and by the line
+  await press(page, ...UP);
+  const higher = await look();
+  await press(page, ...DOWN);
+  const lower = await look();
+  check("higher does nothing, and lower goes on from all of it", full(higher) && Math.abs(lower.part - 0.9) < 0.01 && lower.inTerminal, { higher, lower });
+  await press(page, ...MAXIMIZE);
+  const { line, whole } = await holds();
+  await drag({ x: line.x, y: line.y + 4 }, 0.5 * whole);
+  const dragged = await look();
+  check("the line can be dragged down from there", !dragged.all && Math.abs(dragged.part - 0.5) < 0.03, dragged);
+
+  // Another tab of Obsidian and back, and what Obsidian lays over it
+  await press(page, ...MAXIMIZE);
+  await open("b.md", true);
+  const beside = await look();
+  await press(page, "Tab", ["Ctrl"]);
+  const again = await look();
+  check("another tab has nothing of it, and it is so when one comes back", !beside.shown && beside.inNote && again.file === "a.md" && full(again) && again.inTerminal, { beside, again });
+  await run("command-palette:open");
+  await press(page, "Escape");
+  const palette = await look();
+  check("and after the list of commands", full(palette) && palette.inTerminal, palette);
+
+  // What is to be seen in the tab
+  await enter(`${CLEAR}; echo 'a.md:3'`);
+  await sleep(600);
+  await clickText("a.md:3");
+  const linked = await look();
+  check("a place that is clicked is seen: the terminal has its height again", normal(linked, dragged) && linked.inNote, linked);
+  await focusTerminal();
+  await press(page, ...MAXIMIZE);
+  await open("sub/run.md");
+  const file = await look();
+  check("so is a file that is opened in the tab", normal(file, dragged) && file.file === "sub/run.md", file);
+  await focusTerminal();
+  await press(page, ...MAXIMIZE);
+  await open("sub/run.md");
+  const same = await look();
+  check("also the one that was covered", normal(same, dragged), same);
+  await focusTerminal();
+  await press(page, ...MAXIMIZE);
+  await page.eval(`(async () => { await app.workspace.getMostRecentLeaf().setViewState({ type: "graph", active: true }); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  const graph = await look();
+  check("and a view that is no file", normal(graph, dragged) && graph.type === "graph", graph);
+  await open("a.md");
+  await focusTerminal();
+  await press(page, ...MAXIMIZE);
+  await press(page, "F12", ["Alt"]);
+  await page.eval(`(() => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setCursor(0, 0); return true; })()`);
+  await press(page, "F9", ["Shift"]);
+  const ran = await look();
+  check("the note is seen when one runs a line of it", normal(ran, dragged) && ran.inNote, ran);
+
+  // The command, from the note and with no terminal
+  await run(`${ID}:maximize`);
+  const command = await look();
+  await run(`${ID}:maximize`);
+  const undone = await look();
+  check("the command does the same from the note, and goes to the terminal", full(command) && command.inTerminal && normal(undone, dragged), { command, undone });
+  await focusTerminal();
+  await press(page, ...CLOSE);
+  await run(`${ID}:maximize`);
+  await shows(PROMPT);
+  const made = await look();
+  check("and opens one where there is none", full(made) && made.inTerminal && made.names.length === 1, made);
+
+  // Closed and opened again, and the next terminal
+  await enter("echo ke'pt'");
+  await shows(/\nkept/);
+  // Obsidian does not do it in the same order each time
+  let reopened;
+  for (let i = 0; i < 8; i++) {
+    await run("workspace:close");
+    await run("workspace:undo-close-pane");
+    reopened = await look();
+    if (!full(reopened) || !reopened.inTerminal) break;
+  }
+  check("a tab that is opened again has it so, each time, and one is in the terminal", reopened.file === "a.md" && full(reopened) && reopened.inTerminal && /^kept/m.test((await screen()).text), reopened);
+  await press(page, ...MAXIMIZE);
+  const height = await look();
+  check("with the height that it had before", normal(height, dragged), { height, dragged });
+  await press(page, ...MAXIMIZE);
+  await open("b.md", true);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  const next = await look();
+  check("the next terminal has the height of before, not all of the tab", normal(next, dragged), { next, dragged });
+  await press(page, ...CLOSE);
+
+  // An empty tab, in which a file comes
+  await page.eval(`(async () => { app.workspace.setActiveLeaf(app.workspace.getLeaf("tab"), { focus: true }); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  await press(page, ...MAXIMIZE);
+  const empty = await look();
+  await open("b.md");
+  const filled = await look();
+  check("in an empty tab, which it has all of, a file that comes is seen", full(empty) && normal(filled, dragged) && filled.file === "b.md", { empty, filled });
+  await page.eval(`(async () => { ${PANES}.closeAll(); const leaves = []; app.workspace.iterateRootLeaves((l) => { leaves.push(l); }); leaves.slice(1).forEach((l) => l.detach()); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await open("a.md");
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+};
+
 // The keys that one gives the commands in the settings of Obsidian
 const hotkeys = async () => {
   const give = (command, ...keys) => page.eval(`(() => { app.hotkeyManager.setHotkeys("${command}", ${JSON.stringify(keys)}); return true; })()`);
@@ -397,19 +564,279 @@ const several = async () => {
   const home = await state();
   check("the terminal stays with its tab, whatever that shows", [moved, graph, home].every((s) => s.inTab && s.shown) && graph.type === "graph" && /^first/m.test((await screen()).text), { moved, graph, home });
 
-  // A tab that is closed
+  // A tab that is closed, with nothing to wait for
+  await settings({ keepMinutes: 0 });
   const pids = await page.eval(`${PANE}.sessions.map((s) => s.shell.process.pid)`);
   await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); return true; })()`);
   await sleep(WINDOWS ? 2500 : 1000);
   const left = await state();
   const alive = stillRun(pids);
-  check("a tab that is closed ends its shells", left.panes === 1 && left.file === "b.md" && pids.length === 1 && alive.length === 0, { left, pids, alive });
+  await settings({ keepMinutes: 30 });
+  check("with no minutes to wait, a tab that is closed ends its shells", left.panes === 1 && left.file === "b.md" && pids.length === 1 && alive.length === 0, { left, pids, alive });
   await focusTerminal();
   await page.eval(`(() => { window.__closed = ${PANE}; window.__closed.hadFocus = true; return true; })()`);
   await press(page, ...CLOSE);
   const last = await state();
   check("Ctrl+Shift+W in the last terminal leaves the note, with the cursor in it", last.panes === 0 && last.file === "b.md" && last.inNote, last);
   check("and nothing that listens to the tab", await page.eval(`window.__closed.hadFocus`), null);
+};
+
+// Tabs that are closed and opened again
+const reopening = async () => {
+  const run = (id) => page.eval(`(async () => { app.commands.executeCommandById("${id}"); await new Promise((r) => setTimeout(r, 600)); return true; })()`);
+  const close = () => run("workspace:close"), undo = () => run("workspace:undo-close-pane");
+  const kept = () => page.eval(`${PANES}.kept.size`);
+  const pids = () => page.eval(`(${PANE}?.sessions ?? []).map((s) => s.shell?.process.pid ?? null)`);
+  const terminal = async (word) => { await page.eval(`(async () => { await ${PANES}.add(); return true; })()`); await shows(PROMPT); if (word) { await enter(`echo ${word.slice(0, 1)}'${word.slice(1)}'`); await shows(new RegExp(`(^|\n)${word}`)); } };
+  // The shells end in their time
+  const ended = async (of) => { for (let i = 0; i < (WINDOWS ? 60 : 15) && stillRun(of).length > 0; i++) await sleep(100); return stillRun(of).length === 0; };
+  // One tab, with a note and nothing else
+  const alone = async () => { await page.eval(`(async () => { ${PANES}.closeAll(); const leaves = []; app.workspace.iterateRootLeaves((l) => { leaves.push(l); }); leaves.slice(1).forEach((l) => l.detach()); app.workspace.setActiveLeaf(leaves[0], { focus: true }); app.workspace.undoHistory.length = 0; await new Promise((r) => setTimeout(r, 300)); return true; })()`); await open("a.md"); };
+
+  // Two terminals, a program that goes on in the one that is seen
+  await alone();
+  await open("b.md", true);
+  await terminal("before");
+  await terminal("beside");
+  await press(page, ...PREVIOUS);
+  await page.eval(`(() => { ${PANE}.give(55); return true; })()`);
+  await enter(WINDOWS ? "1..600 | % { \"tick $_\"; Start-Sleep -Milliseconds 100 }" : "for i in $(seq 600); do echo tick $i; sleep 0.1; done");
+  await shows(/\ntick 3/);
+  const was = await state(), had = await pids();
+  await close();
+  const gone = await state(), waiting = await kept();
+  check("a tab that is closed goes, and what runs in its terminals goes on", was.names.join() === "Terminal 1*,Terminal 2" && gone.tabs === was.tabs - 1 && gone.file === "a.md" && gone.panes === 0 && waiting === 1 && had.length === 2 && stillRun(had).length >= 2 && await page.eval(`document.querySelector(".inside-tab-terminal") === null`), { was, gone, waiting, had });
+  await open("b.md", true);
+  const anew = await state();
+  check("the note in a tab that is new has none of them", anew.names.length === 0 && anew.panes === 0 && await kept() === 1, anew);
+  await close();
+  await undo();
+  const other = await state();
+  check("nor has another tab that is opened again", other.file === "b.md" && other.names.length === 0 && await kept() === 1, other);
+  await sleep(500);
+  // By the key of Obsidian
+  await press(page, "T", [MAC ? "Meta" : "Ctrl", "Shift"]);
+  await sleep(500);
+  const back = await state(), text = (await screen()).text, now = await pids();
+  await page.screenshot(join(work, "reopened.png"));
+  const ticks = [...text.matchAll(/^tick (\d+)$/gm)].map(([, n]) => Number(n));
+  check("the tab that is opened again has its terminals as they were, and one is in the note", back.file === "b.md" && back.names.join() === was.names.join() && back.seen === 1 && back.shown && back.inTab && Math.abs(back.part - was.part) < 0.01 && back.inNote && JSON.stringify(now) === JSON.stringify(had) && await kept() === 0, { was, back, had, now });
+  check("with all that was shown before and meanwhile", /^before/m.test(text) && ticks.length > 15 && ticks.every((n, i) => n === i + 1), { text: text.slice(-200), ticks: ticks.length });
+  await focusTerminal();
+  await press(page, "c", ["Ctrl"]);
+  await enter("echo af'ter'");
+  const works = await shows(/\nafter/), drawn = await page.eval(`${PANE}.session.terminal.element.querySelector(".xterm-rows").textContent.includes("after")`);
+  check("and they work as before", !works.missing && drawn, { works, drawn });
+  await press(page, ...NEXT);
+  check("so does the one beside it", /^beside/m.test((await screen()).text), await screen());
+
+  // In a window that got another size meanwhile
+  const wide = await screen();
+  await close();
+  await page.eval(`(async () => { app.workspace.leftSplit[app.workspace.leftSplit.collapsed ? "expand" : "collapse"](); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  await undo();
+  await focusTerminal();
+  await enter(WINDOWS ? "cls; $Host.UI.RawUI.WindowSize.Width" : "clear; stty size");
+  await sleep(800);
+  const narrow = await screen();
+  check("it takes the size that the tab has now, and the shell knows", narrow.columns !== wide.columns && new RegExp(`\\b${narrow.columns}\\s*(\n|$)`).test(narrow.text), { wide: wide.columns, narrow });
+
+  // The same note in two tabs, and one that is hidden
+  await alone();
+  await terminal("first");
+  await open("a.md", true);
+  await terminal("second");
+  await press(page, "F12", ["Alt"]);
+  await open("b.md", true);
+  await page.eval(`(() => { app.workspace.iterateRootLeaves((l) => { if (l.view.file?.path === "a.md") setTimeout(() => l.detach()); }); return true; })()`);
+  await sleep(500);
+  const both = await kept();
+  await undo();
+  const two = await state(), hidden = (await screen())?.text;
+  await undo();
+  const one = await state(), seen = (await screen())?.text;
+  check("of two tabs with the same note each gets its own back, hidden as it was", both === 2 && two.file === "a.md" && !two.shown && two.inNote && /^second/m.test(hidden) && one.file === "a.md" && one.shown && /^first/m.test(seen) && await kept() === 0, { both, two, hidden, one, seen });
+
+  // Closed while its terminal still opens
+  await alone();
+  await open("b.md", true);
+  const opening = await page.eval(`(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), errors = [], failed = (evt) => errors.push(String(evt.reason ?? evt.message));
+    addEventListener("unhandledrejection", failed);
+    addEventListener("error", failed);
+    document.fonts.load = async () => { await wait(1000); return []; };
+    const added = ${PANES}.add();
+    await wait(300);
+    const before = ${PANE}?.session && !${PANE}.session.terminal;
+    app.workspace.getMostRecentLeaf().detach();
+    await added;
+    delete document.fonts.load;
+    await wait(300);
+    const { size } = ${PANES}.kept, started = ${PANES}.sessions().some((s) => s.shell);
+    removeEventListener("unhandledrejection", failed);
+    removeEventListener("error", failed);
+    return { before, size, started, errors };
+  })()`);
+  await undo();
+  await shows(PROMPT);
+  await focusTerminal();
+  await enter("echo la'te'");
+  const came = await shows(/\nlate/);
+  check("one that is closed while its terminal still opens gets it when it is opened again", opening.before && opening.size === 1 && !opening.started && opening.errors.length === 0 && !came.missing && await kept() === 0, { opening, came });
+
+  // Shells that end meanwhile
+  await alone();
+  let ending = 0;
+  for (const code of [0, 7]) {
+    await open("b.md", true);
+    await terminal();
+    await enter(WINDOWS ? `Start-Sleep 2; exit ${code}` : `sleep 1.5; exit ${code}`);
+    await close();
+    ending += await page.eval(`[...${PANES}.kept.values()].at(-1)?.pane.session.shell ? 1 : 0`);
+  }
+  await sleep(WINDOWS ? 4000 : 2000);
+  const failed = await kept();
+  await undo();
+  const said = await screen();
+  await focusTerminal();
+  await press(page, "Enter");
+  await enter("echo ag'ain'");
+  const again = await shows(/\nagain/);
+  await undo();
+  const none = await state();
+  check("a shell that ends meanwhile is gone, and one that ends badly says so when it is back", ending === 2 && failed === 1 && /ended with code 7/.test(said?.text) && !again.missing && none.file === "b.md" && none.names.length === 0, { ending, failed, said, again, none });
+
+  // The time that they wait
+  await alone();
+  await open("b.md", true);
+  await terminal();
+  const short = await pids();
+  // Windows takes its time to tell which processes run
+  const seconds = WINDOWS ? 15 : 3;
+  await settings({ keepMinutes: seconds / 60 });
+  await close();
+  const early = [await kept(), stillRun(short).length > 0];
+  await sleep(seconds * 1000);
+  const late = await kept(), over = await ended(short);
+  await undo();
+  const empty = await state();
+  check("when their time is over they end, and the tab comes back without", early[0] === 1 && early[1] && late === 0 && over && empty.file === "b.md" && empty.names.length === 0, { early, late, over, empty });
+  for (const keepMinutes of ["soon", -1, null]) {
+    await terminal();
+    await settings({ keepMinutes });
+    const odd = await pids();
+    await close();
+    check(`${JSON.stringify(keepMinutes)} is no time to wait`, await kept() === 0 && await ended(odd), odd);
+    await undo();
+  }
+  await settings({ keepMinutes: 30 });
+
+  // What Obsidian does not open again: a tab without a file, and more than it remembers
+  await alone();
+  await page.eval(`(async () => { app.workspace.setActiveLeaf(app.workspace.getLeaf("tab"), { focus: true }); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await terminal();
+  const lone = await pids();
+  await close();
+  check("those of a tab without a file end with it, as Obsidian does not open it again", await kept() === 0 && await ended(lone), lone);
+  const many = [];
+  for (let i = 0; i < 12; i++) {
+    await open("b.md", true);
+    await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
+    many.push(...await pids());
+  }
+  await run("workspace:close-others");
+  await close();
+  const most = await kept(), first = many.slice(0, 2);
+  check("nor do they wait when Obsidian has forgotten their tab", most === 10 && await ended(first) && stillRun(many.slice(2)).length >= 10, { most, first });
+  await page.eval(`(() => { ${PANES}.closeAll(); return true; })()`);
+  check("and all of them end with the plugin", await kept() === 0 && await ended(many), many);
+
+  // A file that is renamed, and one that is deleted
+  await alone();
+  for (const [what, change] of [["renamed", `app.vault.rename(file, "gone-b.md")`], ["deleted", `app.vault.delete(file)`]]) {
+    write("gone.md", "to be gone\n");
+    await sleep(1000);
+    await open("gone.md", true);
+    await terminal(what);
+    await close();
+    await page.eval(`(async () => { const file = app.vault.getAbstractFileByPath("gone.md"); await ${change}; await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+    await undo();
+    const there = await state(), shown = (await screen())?.text;
+    log(what, JSON.stringify(there));
+    check(`a tab whose file was ${what} meanwhile has its terminal, whatever it shows`, there.inTab && there.shown && new RegExp(`^${what}`, "m").test(shown), { there, shown });
+  }
+
+  // The last tab: Obsidian leaves an empty one, and opens the closed one in its place
+  await alone();
+  await terminal("older");
+  await close();
+  const blank = await state();
+  await terminal("newer");
+  await undo();
+  const joined = await state(), texts = await page.eval(`${PANE}.sessions.map((s) => { const b = s.terminal.buffer.active; let t = ""; for (let y = 0; y < b.length; y++) t += b.getLine(y).translateToString(true) + "\\n"; return t; })`);
+  log("the last tab:", JSON.stringify({ blank, joined }));
+  check("no terminal is lost when the tab that is opened again takes the place of an empty one with a terminal", joined.file === "a.md" && [/^older/m, /^newer/m].every((word) => texts.some((text) => word.test(text))) || joined.names.length === 1 && /^older/m.test(texts[0]) && joined.tabs === 2, { blank, joined, texts });
+
+  // A pinned one, in a split, and one without a terminal
+  await alone();
+  await page.eval(`(async () => { const leaf = app.workspace.createLeafBySplit(app.workspace.getMostRecentLeaf(), "vertical"); await leaf.openFile(app.vault.getAbstractFileByPath("b.md")); app.workspace.setActiveLeaf(leaf, { focus: true }); leaf.setPinned(true); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await terminal("split");
+  await close();
+  const pinned = [await kept(), (await state()).file];
+  await close();
+  const split = await kept();
+  await undo();
+  const beside = await state();
+  check("a pinned tab in a split comes back with its own as well", pinned[0] === 0 && pinned[1] === "b.md" && split === 1 && beside.file === "b.md" && beside.inTab && /^split/m.test((await screen()).text), { pinned, split, beside });
+  await alone();
+  await open("b.md", true);
+  await close();
+  const bare = await kept();
+  await undo();
+  check("a tab that had none has none", bare === 0 && (await state()).names.length === 0 && (await state()).file === "b.md", bare);
+
+  // A window of its own, with a program that writes without end
+  await alone();
+  const pour = WINDOWS ? "$i=0; while (1) { $i++; \"pour $i\" }\r" : "i=0; while :; do i=$((i+1)); echo pour $i; done\r";
+  const own = (whole) => page.eval(`(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), leaf = app.workspace.openPopoutLeaf(), panes = ${PANES}, file = app.vault.getAbstractFileByPath("b.md");
+    // Out of the way as well
+    if (${process.platform !== "linux"}) for (const win of require("electron").remote.BrowserWindow.getAllWindows()) { win.setOpacity(0); win.setIgnoreMouseEvents(true); }
+    await leaf.openFile(file);
+    const win = leaf.view.containerEl.win;
+    if (!${whole}) { const other = new leaf.constructor(app); leaf.parent.insertChild(1, other); await other.openFile(file); }
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    const session = await panes.show(leaf);
+    await sleep(1000);
+    session.typed(${JSON.stringify(pour)});
+    await sleep(1500);
+    if (${whole}) win.close(); else leaf.detach();
+    await sleep(1500);
+    const kept = panes.kept.size, pid = session.shell?.process.pid;
+    app.commands.executeCommandById("workspace:undo-close-pane");
+    await sleep(1500);
+    const pane = panes.of(session), rows = () => pane.el.querySelector(".xterm-rows").textContent, before = rows();
+    await sleep(700);
+    const moving = rows() !== before, there = pane.leaf.view.containerEl.contains(pane.el) || pane.leaf.containerEl.contains(pane.el);
+    session.typed("\\x03");
+    await sleep(500);
+    session.typed("echo st''ill\\r");
+    await sleep(1000);
+    const out = { kept, there, same: session.shell?.process.pid === pid, window: pane.el.doc === document ? "main" : "own", moving, still: /still/.test(rows()), rows: rows().slice(-200), fits: session.terminal.cols * session.terminal._core._renderService.dimensions.css.cell.width <= pane.el.clientWidth };
+    if (!${whole}) win.close();
+    pane.leaf.detach();
+    await sleep(500);
+    return out;
+  })()`);
+  // Obsidian opens the tab of a window that is gone in the main one
+  for (const [whole, window] of [[true, "main"], [false, "own"]]) {
+    await alone();
+    const out = await own(whole);
+    check(`a tab in a window of its own ${whole ? "that was closed as well " : ""}comes back with its terminal, and that draws`, out.kept === 1 && out.there && out.same && out.window === window && out.moving && out.still && out.fits, out);
+  }
+  await alone();
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
 };
 
 const files = async () => {
@@ -663,7 +1090,7 @@ const widths = async () => {
 
 const look = async () => {
   const rows = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const box = document.querySelector(".modal.mod-settings .vertical-tab-content"); const out = [...box.querySelectorAll(".setting-item:not(.setting-item-heading)")].map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector("input, select, textarea")?.value]); app.setting.close(); return out; })()`);
-  check("the settings show what is set", rows.length === 18 && rows[1][1] === "Alt+F12" && rows.slice(1).every(([, value]) => value !== undefined), rows);
+  check("the settings show what is set", rows.length === 20 && rows[1][1] === "Alt+F12" && rows.slice(1).every(([, value]) => value !== undefined), rows);
   await focusTerminal();
   await settings({ fontSize: 20, toggleKeys: "F9" });
   const larger = await screen();
@@ -714,7 +1141,7 @@ try {
   const on = await ready(page);
   check("the plugin runs", on.includes(ID), on);
   await shell();
-  const parts = { height, hotkeys, several, files, find, links, chosen, drops, widths, look };
+  const parts = { height, maximizing, hotkeys, several, reopening, files, find, links, chosen, drops, widths, look };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
   const errors = await page.eval(`window.__errors`);
   check("no error on the page", errors.length === 0, errors);

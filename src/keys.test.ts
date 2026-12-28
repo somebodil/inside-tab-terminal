@@ -25,6 +25,15 @@ test('a key is the same one with Korean input, and however it is written', () =>
 	assert.ok(isOneOf(press('}', 'BracketRight', { metaKey: true, shiftKey: true }), 'Cmd+Shift+]'));
 });
 
+test('the key with the quotes is written with either of them', () => {
+	for (const keys of ['Ctrl+Shift+\'', 'Ctrl+Shift+"']) {
+		assert.ok(isOneOf(press('"', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
+		assert.ok(isOneOf(press('\'', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
+		assert.ok(isOneOf(press('Ä', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
+		assert.ok(!isOneOf(press('\'', 'Quote', { ctrlKey: true }), keys));
+	}
+});
+
 test('an arrow is written as it is printed on its key', () => {
 	assert.ok(isOneOf(press('ArrowUp', 'ArrowUp', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Up'));
 	assert.ok(!isOneOf(press('ArrowDown', 'ArrowDown', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Up'));

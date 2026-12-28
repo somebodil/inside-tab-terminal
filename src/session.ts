@@ -85,15 +85,18 @@ export class Session {
 		});
 	}
 
-	/** Makes the screen, in an element that is on the page by now, and starts the shell. */
+	/** Makes the screen, in an element that is on the page by now, and starts the shell. One that has both goes on. */
 	async open(): Promise<void> {
-		if (this.terminal) return;
+		if (this.terminal) {
+			this.moved();
+			return;
+		}
 		// Only when a terminal is opened, as it is most of main.js.
 		const [{ Terminal }, { FitAddon }, { UnicodeGraphemesAddon }] = await Promise.all([
 			import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode-graphemes'),
 		]);
 		const font = await this.font();
-		if (this.closed || this.terminal) return;
+		if (this.closed || this.terminal || !this.el.isConnected) return;
 		const terminal = this.terminal = new Terminal({
 			...font,
 			theme: themeOf(),
@@ -144,7 +147,10 @@ export class Session {
 			return true;
 		});
 		// Another window has its own fonts.
-		this.el.onWindowMigrated(() => void this.useFont());
+		this.el.onWindowMigrated(() => {
+			this.moved();
+			void this.useFont();
+		});
 		terminal.registerLinkProvider({ provideLinks: (row, give) => give(this.linksOn(row)) });
 		this.fit();
 		this.start();
@@ -181,6 +187,21 @@ export class Session {
 
 	focus(): void {
 		this.terminal?.focus();
+	}
+
+	/** Draws when the window that it is in by now does. */
+	moved(): void {
+		if (!this.terminal) return;
+		this.terminal.open(this.el);
+		// It draws no more while it waits for the window before, and one that was closed
+		// never tells. The API of xterm.js has nothing to end the wait.
+		const { _core: core } = this.terminal as { _core?: { _renderService?: { _renderDebouncer?: { _innerRefresh?(): void } } } };
+		core?._renderService?._renderDebouncer?._innerRefresh?.();
+	}
+
+	/** It goes out of the page. What is taken out does not always tell that it lost the focus. */
+	leave(): void {
+		if (this.terminal?.element?.hasClass('focus')) this.terminal.textarea?.dispatchEvent(new FocusEvent('blur'));
 	}
 
 	/** Whether a program such as vim has the whole screen. */

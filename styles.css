@@ -26,6 +26,18 @@
 	border-top: none;
 }
 
+/* Over what its tab shows, which keeps its place below and does not come through. */
+.inside-tab-terminal.is-maximized {
+	position: absolute;
+	z-index: 1;
+	inset: 0;
+	border-top: none;
+}
+
+.workspace-leaf-content:has(~ .inside-tab-terminal.is-maximized) {
+	isolation: isolate;
+}
+
 /* Over the line between the two, wide enough for a mouse. A finger drags it, and
    does not scroll. */
 .inside-tab-terminal-grip {
@@ -78,6 +90,7 @@
 }
 
 /* At the top of the tab there is nothing above it. */
+.inside-tab-terminal.is-maximized > .inside-tab-terminal-grip,
 .workspace-leaf-content[data-type="empty"] ~ .inside-tab-terminal:not(.is-sized) > .inside-tab-terminal-grip {
 	top: 0;
 	height: 8px;

@@ -188,6 +188,36 @@ const moved = async () => {
   check("and so does one that is moved into a window of its own", away?.pid === shell && all(away) && away.marks > 0 && away.links > 0 && away.fits, away);
 };
 
+// A closed tab whose terminal goes on out of sight, writing without end
+const away = async () => {
+  // Obsidian takes more than a second in a window of its own that is not in front
+  const undo = async () => { await page.eval(`app.commands.executeCommandById("workspace:undo-close-pane")`); await until(`${PANES}.kept.size === 0 && !!${PANE}`); await sleep(300); };
+  const detach = () => page.eval(`(async () => { app.workspace.getMostRecentLeaf().detach(); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await page.eval(`(async () => { const { workspace } = app; if (activeDocument !== document) window.focus(); const leaf = workspace.getLeaf("tab"); await leaf.openFile(app.vault.getAbstractFileByPath("b.md")); workspace.setActiveLeaf(leaf, { focus: true }); await ${PANES}.add(); return true; })()`);
+  await until(`${LAST}.trim().length > 1`);
+  await type(`${CLEAR}; node endless.mjs\r`);
+  await until(`${LAST}.includes("endless")`);
+  await sleep(500);
+  const written = `(() => { const s = [...${PANES}.kept.values()][0]?.pane.session, b = s?.terminal.buffer.active; return b ? parseInt(b.getLine(b.length - 3).translateToString(true)) : null; })()`;
+  await detach();
+  const first = await page.eval(written), before = await memory();
+  const stood = await longest(() => sleep(5000));
+  const second = await page.eval(written), after = await memory();
+  check("while a closed tab's terminal writes without end, the page is as quick as ever, and takes no more memory", second > first + 1000 && stood < 100 && after - before < 15, { first, second, stood, before, after });
+  log("a closed tab wrote", second - first, "lines in 5 s, the page stood still for", stood, "ms at most; memory", before, "MB, then", after, "MB");
+  await undo();
+  await type("\x03");
+  await sleep(500);
+  await type("echo ba''ck\r");
+  check("opened again, it can be stopped and goes on", await shows("back", 20) !== null, await page.eval(LAST));
+  // One that is out of sight when Obsidian is killed
+  await type("sleep 600\r");
+  await sleep(300);
+  await detach();
+  check("and it is kept once more", await page.eval(`${PANES}.kept.size`) === 1);
+  await page.eval(`(async () => { const leaf = app.workspace.getMostRecentLeaf(); app.workspace.setActiveLeaf(leaf, { focus: true }); if (!${PANE}) await ${PANES}.add(); return true; })()`);
+};
+
 try {
   page = await app.connect();
   await app.hide(page);
@@ -196,7 +226,7 @@ try {
   await page.eval(`(async () => { await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); return true; })()`);
   await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
   await until(`${LAST}.trim().length > 1`);
-  const parts = { speed, finding, pouring, pastes, many, moved };
+  const parts = { speed, finding, pouring, pastes, many, moved, away };
   for (const name of chosen?.split(",") ?? Object.keys(parts)) await parts[name]();
   const shells = await page.eval(`${PANES}.sessions().map((s) => s.shell?.process.pid).filter(Boolean)`);
   // One that is still busy, too

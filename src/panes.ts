@@ -1,9 +1,10 @@
 // The terminals of the plugin: a tab of Obsidian has its own, one or more, and
-// they go with it.
+// they go with it. Those of a closed tab wait for a while, in case it is opened again.
 import { Component, FileSystemAdapter, FileView, MarkdownView, Notice, Scope, TFile, normalizePath } from 'obsidian';
 import type { App, KeymapContext, WorkspaceLeaf } from 'obsidian';
 import { EditorView } from '@codemirror/view';
 import { chosenIn, editorIn } from './chosen';
+import { canReopen, idOf, isLoading } from './closed';
 import { bringsFiles, pathsOf } from './dropped';
 import { dropHangul } from './fonts';
 import { hotkeysOf } from './hotkeys';
@@ -14,6 +15,7 @@ import type { PaneHost } from './pane';
 import { runLine, shellWord } from './shell';
 import { SYSTEM, Session } from './session';
 import type { SessionHost } from './session';
+import { LONGEST } from './settings';
 import type { Settings } from './settings';
 
 /** What the terminals ask of the plugin. */
@@ -39,6 +41,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private readonly app: App;
 	private readonly base: string;
 	private readonly panes = new Map<WorkspaceLeaf, Pane>();
+	// The terminals of closed tabs, by what Obsidian knows the tab by, and what ends them in time.
+	private readonly kept = new Map<string, { pane: Pane; timer: number }>();
 	// The keys while a terminal has the focus.
 	private readonly scope: Scope;
 	// The tab that Obsidian told last to be the active one.
@@ -64,11 +68,14 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const { workspace } = this.app;
 		this.active = workspace.getMostRecentLeaf();
 		this.registerEvent(workspace.on('layout-change', () => this.settle()));
+		// At once: Obsidian can crash when what is still in a window is taken out after that is gone.
+		this.registerEvent(workspace.on('window-close', () => this.sweep()));
 		this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
 			this.active = leaf;
 			const pane = leaf && this.panes.get(leaf);
 			if (pane?.shown && pane.hadFocus) pane.session?.focus();
 		}));
+		this.registerEvent(workspace.on('file-open', () => this.uncover()));
 		this.registerEvent(workspace.on('quit', () => this.closeAll()));
 		this.registerEvent(workspace.on('css-change', () => {
 			for (const session of this.sessions()) session.useTheme();
@@ -125,6 +132,19 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (pane?.shown) pane.resize(by);
 	}
 
+	/** Gives the terminals of the tab all of it, and goes to them, or gives them back the height that they had. */
+	async maximize(): Promise<void> {
+		const leaf = this.focused()?.leaf ?? this.app.workspace.getMostRecentLeaf();
+		if (!leaf) return;
+		const pane = this.panes.get(leaf);
+		if (pane?.shown && (pane.maximized || pane.hasFocus())) {
+			pane.maximize(!pane.maximized);
+			return;
+		}
+		await this.show(leaf);
+		this.panes.get(leaf)?.maximize(true);
+	}
+
 	more(pane: Pane): void {
 		void this.show(pane.leaf, true);
 	}
@@ -178,7 +198,9 @@ export class Panes extends Component implements SessionHost, PaneHost {
 			if (focused) pane.session?.focus();
 			return;
 		}
+		const closed = !this.panes.has(pane.leaf);
 		this.close(pane);
+		if (closed) return;
 		if (pane.leaf.view.getViewType() === 'empty') pane.leaf.detach();
 		else if (focused) this.focusNote(pane.leaf);
 	}
@@ -220,6 +242,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const pane = this.of(session);
 		if (!pane) return;
 		pane.hadFocus = false;
+		// Before the place is scrolled to, in the room that the note has then.
+		pane.maximize(false);
 		await pane.leaf.openFile(file, { active: true, eState: { line, column } });
 		// Obsidian takes a note to the line only.
 		if (pane.leaf.view instanceof MarkdownView) pane.leaf.view.editor.setCursor(line, column);
@@ -231,6 +255,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		await leaf.loadIfDeferred();
 		const pane = this.panes.get(leaf) ?? this.make(leaf);
 		pane.show(true);
+		// One who stays in the note sees it.
+		if (!goes) pane.maximize(false);
 		if (more || !pane.session) pane.add(new Session(this, this.folder(leaf)));
 		const session = pane.session!;
 		await session.open();
@@ -254,7 +280,10 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		// The tab, whatever it shows. Obsidian gives the focus to the note of a
 		// tab that one comes to, before it tells that the tab is the active one.
 		pane.el.parentElement?.addEventListener('focusin', (evt) => {
-			if (this.active === leaf && !pane.el.contains(evt.targetNode)) pane.hadFocus = false;
+			if (this.active !== leaf || pane.el.contains(evt.targetNode)) return;
+			pane.hadFocus = false;
+			// Nobody types into what is covered.
+			if (pane.shown) pane.maximize(false);
 		}, { signal: pane.closed });
 		return pane;
 	}
@@ -263,9 +292,13 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private pressed(evt: KeyboardEvent, press: KeymapContext): boolean | undefined {
 		const pane = this.focused();
 		if (!pane?.session) return undefined;
-		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, higherKeys, lowerKeys, toggleKeys } = this.host.settings;
+		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, higherKeys, lowerKeys, maximizeKeys, toggleKeys } = this.host.settings;
 		if (isOneOf(evt, newKeys)) {
 			if (!evt.repeat) this.more(pane);
+			return false;
+		}
+		if (isOneOf(evt, maximizeKeys)) {
+			if (!evt.repeat) void this.maximize();
 			return false;
 		}
 		if (isOneOf(evt, findKeys)) {
@@ -309,26 +342,73 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		});
 	}
 
-	/** Puts the terminals back into tabs that show something else by now, and ends those whose tab is gone. */
+	/** Puts the terminals back into tabs that show something else by now, and into those that were opened again. */
 	private settle(): void {
+		const there = this.sweep();
+		this.uncover();
+		const loading = new Set<string>();
+		for (const leaf of there) {
+			if (isLoading(leaf)) loading.add(idOf(leaf));
+			else this.bringBack(leaf);
+		}
+		for (const [id, { pane }] of this.kept) if (!loading.has(id) && !canReopen(this.app, id)) this.close(pane);
+	}
+
+	/** Takes away the terminals whose tab is gone. Gives the tabs that are there. */
+	private sweep(): Set<WorkspaceLeaf> {
 		const there = new Set<WorkspaceLeaf>();
 		this.app.workspace.iterateAllLeaves((leaf) => { there.add(leaf); });
 		for (const pane of this.panes.values()) {
 			if (there.has(pane.leaf)) pane.attach();
-			else this.close(pane);
+			else this.keep(pane);
 		}
+		return there;
+	}
+
+	private uncover(): void {
+		for (const pane of this.panes.values()) pane.uncover();
+	}
+
+	/** Lets the terminals of a closed tab go on out of sight, for as long as the settings say. */
+	private keep(pane: Pane): void {
+		const id = idOf(pane.leaf), minutes = Math.min(this.host.settings.keepMinutes, LONGEST);
+		// What is no number is not above 0 either.
+		if (!id || !(minutes > 0)) {
+			this.close(pane);
+			return;
+		}
+		this.release(pane);
+		pane.leave(this.app.workspace.containerEl.doc);
+		this.kept.set(id, { pane, timer: window.setTimeout(() => this.close(pane), minutes * 60000) });
+	}
+
+	/** Gives a tab that was opened again the terminals that it had. */
+	private bringBack(leaf: WorkspaceLeaf): void {
+		const kept = this.kept.get(idOf(leaf));
+		if (!kept) return;
+		this.release(kept.pane);
+		const pane = this.panes.get(leaf) ?? this.make(leaf);
+		pane.take(kept.pane);
+		// One is in the note, if it is seen: the key that opened the tab opens the one before as well, and in a terminal it may be another.
+		pane.hadFocus = pane.shown && pane.maximized;
+		if (pane.hadFocus && this.active === leaf) pane.session?.focus();
 	}
 
 	private focused(): Pane | undefined {
 		return [...this.panes.values()].find((pane) => pane.hasFocus());
 	}
 
+	/** Those of the tabs, and of closed ones. */
+	private all(): Pane[] {
+		return [...this.panes.values(), ...[...this.kept.values()].map(({ pane }) => pane)];
+	}
+
 	private of(session: Session): Pane | undefined {
-		return [...this.panes.values()].find((pane) => pane.sessions.includes(session));
+		return this.all().find((pane) => pane.sessions.includes(session));
 	}
 
 	private sessions(): Session[] {
-		return [...this.panes.values()].flatMap((pane) => pane.sessions);
+		return this.all().flatMap((pane) => pane.sessions);
 	}
 
 	private focusNote(leaf: WorkspaceLeaf): void {
@@ -338,14 +418,24 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	private close(pane: Pane): void {
-		this.panes.delete(pane.leaf);
-		// What is taken out of the page does not always tell that it lost the focus.
-		if (!this.focused()) this.app.keymap.popScope(this.scope);
+		this.release(pane);
 		pane.close();
 	}
 
+	/** Its tab has it no more, be it open or closed. */
+	private release(pane: Pane): void {
+		this.panes.delete(pane.leaf);
+		for (const [id, kept] of this.kept) {
+			if (kept.pane !== pane) continue;
+			window.clearTimeout(kept.timer);
+			this.kept.delete(id);
+		}
+		// What is taken out of the page does not always tell that it lost the focus.
+		if (!this.focused()) this.app.keymap.popScope(this.scope);
+	}
+
 	private closeAll(): void {
-		for (const pane of this.panes.values()) this.close(pane);
+		for (const pane of this.all()) this.close(pane);
 	}
 
 	private folder({ view }: WorkspaceLeaf): string {

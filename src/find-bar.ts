@@ -50,7 +50,7 @@ export class FindBar {
 		this.finder?.look(this.input.value);
 	}
 
-	private close(): void {
+	close(): void {
 		const { session } = this;
 		this.el.addClass('is-hidden');
 		session?.endFind();
