@@ -66,7 +66,7 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.8.2 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
+0.8.2 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
 
 What is not as it could be:
 

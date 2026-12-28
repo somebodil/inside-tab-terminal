@@ -4,7 +4,7 @@ type: meta
 
 ## 규칙
 
-- 고친 뒤 Obsidian 안에서도 확인 (`e2e/terminal.mjs`, 모양과 크기는 `sizes.mjs`, 출력과 셸은 `stress.mjs`), 바꾼 동작의 확인을 더함. 셸이나 키를 바꾸면 Windows에서도, 셸은 `npm test`도 Linux에서 (Debian과 Ubuntu: 배포판마다 `script`가 끝나는 꼴이 다름).
+- 고친 뒤 Obsidian 안에서도 확인 (`e2e/terminal.mjs`, 모양과 크기는 `sizes.mjs`, 출력과 셸은 `stress.mjs`), 바꾼 동작의 확인을 더함. 셸이나 키를 바꾸면 Windows에서도, 셸은 `npm test`도 Linux에서 (Debian과 Ubuntu, GitHub의 `ubuntu-latest`인 판까지: 판마다 `script`와 `tty`가 다름).
 - 터미널은 노트 탭에 딸림: 자기 view나 split을 만들지 않음. 노트와 vault의 파일을 바꾸지 않음 (「파일 실행」 전의 저장만).
 - 네이티브 binary 없음: pty는 시스템이 가진 것으로.
 

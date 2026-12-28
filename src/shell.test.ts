@@ -9,6 +9,15 @@ import type { System } from './shell.ts';
 const HERE: System = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
 const COMMAND = HERE === 'windows' ? 'cmd.exe /d' : 'bash --norc --noprofile';
 
+/** Waits until something is so, ten seconds at most. */
+async function wait(is: () => unknown, what: () => string): Promise<void> {
+	for (const start = Date.now(); Date.now() - start < 10_000;) {
+		if (is()) return;
+		await new Promise((r) => setTimeout(r, 5));
+	}
+	throw new Error(what());
+}
+
 /** A shell that runs, what it showed, and a way to wait for something in it. `hears` says what it is told of the codes that it showed. */
 async function run(command = COMMAND, hears = /./) {
 	const shell = new Shell(HERE, 91, 21);
@@ -23,14 +32,8 @@ async function run(command = COMMAND, hears = /./) {
 		},
 		ended: (_code, error) => { over = error ?? true; },
 	});
-	const until = async (what: RegExp | 'end') => {
-		for (let i = 0; i < 400; i++) {
-			if (what === 'end' ? over : what.test(shown)) return;
-			await new Promise((r) => setTimeout(r, 25));
-		}
-		throw new Error(`no ${String(what)} in ${JSON.stringify(shown)}`);
-	};
-	return { shell, until, shown: () => shown, code: () => code, type: (text: string) => shell.type(new TextEncoder().encode(text)) };
+	const sees = (what: RegExp | 'end') => wait(() => what === 'end' ? over : what.test(shown), () => `no ${String(what)} in ${JSON.stringify(shown)}`);
+	return { shell, until: sees, shown: () => shown, code: () => code, type: (text: string) => shell.type(new TextEncoder().encode(text)) };
 }
 
 test('a shell has a terminal of the size asked for, takes a new size, and tells its code', { skip: HERE === 'windows' }, async () => {
@@ -77,13 +80,14 @@ test('it leaves alone what another terminal of the same number has, when its she
 	const device = /;tty;(\S+)/.exec(shown())![1];
 	type('exit\r');
 	await until(/;exit;0/);
-	while (existsSync(device)) await new Promise((r) => setTimeout(r, 5));
-	const other = spawn('script', ['-qec', 'tty; exec sleep 48', '/dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SHELL: '/bin/sh' } });
+	await wait(() => !existsSync(device), () => `${device} is still there`);
+	// Not every `tty` ends its line.
+	const other = spawn('script', ['-qec', 'echo "$(tty)"; exec sleep 48', '/dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, SHELL: '/bin/sh' } });
 	let itsDevice = '', ended = false;
 	other.stdout.on('data', (bytes: Uint8Array) => { itsDevice += new TextDecoder().decode(bytes); });
 	other.on('exit', () => { ended = true; });
 	try {
-		while (!itsDevice.includes('\n')) await new Promise((r) => setTimeout(r, 5));
+		await wait(() => itsDevice.includes('\n'), () => `no terminal in ${JSON.stringify(itsDevice)}`);
 		assert.equal(itsDevice.trim(), device);
 		shell.end();
 		await until('end');
