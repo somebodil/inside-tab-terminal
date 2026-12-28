@@ -5,7 +5,7 @@ import type { ILink, Terminal } from '@xterm/xterm';
 import { Platform } from 'obsidian';
 import { marksOf, themeOf } from './colors';
 import { Finder } from './finder';
-import { fontOf } from './fonts';
+import { fontOf, liftOf } from './fonts';
 import type { Font } from './fonts';
 import { cellsAt, lineAround } from './lines';
 import { placesIn } from './places';
@@ -54,6 +54,8 @@ export class Session {
 	private turn = 0;
 	// The code that the terminal told of its shell.
 	private code = 0;
+	// The font and the rows that the letters stand right for.
+	private lifted = '';
 
 	constructor(host: SessionHost, folder: string) {
 		this.host = host;
@@ -133,6 +135,7 @@ export class Session {
 		const dots = () => Math.round(parseFloat(screen.style.height) / terminal.rows * this.el.win.devicePixelRatio);
 		let before = dots();
 		terminal.onRender(() => {
+			this.lift();
 			const now = dots();
 			if (now === before) return;
 			before = now;
@@ -255,6 +258,16 @@ export class Session {
 		this.terminal?.dispose();
 		this.terminal = null;
 		this.el.remove();
+	}
+
+	/** Has the letters stand so high in the rows that nothing of them is cut off. */
+	private lift(): void {
+		const { fontFamily = '', fontSize = 0, lineHeight = 0 } = this.terminal!.options;
+		const row = parseFloat(this.el.querySelector<HTMLElement>('.xterm-rows > div')!.style.height);
+		const now = [fontFamily, fontSize, row, this.el.win.devicePixelRatio].join();
+		if (now === this.lifted || !this.el.isShown()) return;
+		this.lifted = now;
+		this.el.setCssProps({ '--inside-tab-terminal-lift': `${liftOf(this.el, { fontFamily, fontSize, lineHeight }, row)}px` });
 	}
 
 	private async font(): Promise<Font> {

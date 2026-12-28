@@ -1,15 +1,17 @@
 // The look of a terminal inside the desktop app of Obsidian, whatever size it gets: every character stands in its
 // cell, there are as many cells as there is room for, the shell knows of them, and the screen is as it was before when
 // the size is.
-// usage: node e2e/sizes.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port]
+// usage: node e2e/sizes.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [strokes:<dots a pixel>[=font,font]]
+// With `strokes`: only whether the letters and the frames are whole on such a screen, in these fonts or in every one for a terminal that the system has.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ID, openObsidian, ready, sleep, testVault } from "./obsidian.mjs";
 
-const [work, pluginDir, obsidian, label, port] = process.argv.slice(2);
+const [work, pluginDir, obsidian, label, port, only] = process.argv.slice(2);
 const t = testVault(work, label);
 const { write, check, log, failures } = t;
+const [, scale, fonts] = /^strokes:([\d.]+)=?(.*)$/.exec(only ?? "") ?? [];
 const MAC = process.platform === "darwin";
 const WINDOWS = process.platform === "win32";
 write("a.md", "one\n");
@@ -38,7 +40,7 @@ write("frame.mjs", `const draw = () => {
 process.stdout.write("\\x1b[?1049h\\x1b[?25l"); process.stdout.on("resize", draw); process.stdin.setRawMode(true); draw();
 process.stdin.on("data", () => { process.stdout.write("\\x1b[?25h\\x1b[?1049l"); process.exit(); });
 `);
-const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366) });
+const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), scale });
 const PANE = `app.plugins.plugins["${ID}"].panes.panes.get(app.workspace.getMostRecentLeaf())`;
 
 let page, shots = 0;
@@ -130,6 +132,12 @@ const same = async (what, before) => {
 // (one in each row is no fault on Linux, where Chromium draws letters up to one dot higher than where they are, nor on
 // Windows, where the dots of the test are not those of its screen)
 const gaps = async () => {
+  let missing = await gapsNow();
+  // The program draws it once more in another size, and that takes a while
+  for (let left = 5; missing > 0 && left > 0; left--) missing = await gapsNow();
+  return missing;
+};
+const gapsNow = async () => {
   const data = await picture();
   return page.eval(`(async () => {
     const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell;
@@ -150,6 +158,73 @@ const gaps = async () => {
     return ${!MAC} && missing <= terminal.rows ? 0 : missing;
   })()`);
 };
+// The letters whose strokes go lowest and highest, and how much of each is seen, in parts of the whole one: alone, above
+// a row with a color behind it, on such a color, turned round, and selected
+const STROKES = "_gjpqy,;|()[]{}Qß뷁값를ÅÊ";
+const strokes = async () => {
+  const lines = [[2, ""], [4, ""], [5, "\x1b[41;97m"], [7, "\x1b[7m"], [9, "\x1b[4m"], [11, ""]];
+  await page.eval(`(async () => {
+    const { terminal } = ${PANE}.session, text = [...${JSON.stringify(STROKES)}].join(" ");
+    await new Promise((done) => terminal.write("\\x1b[0m\\x1b[2J\\x1b[H\\x1b[?25l" + ${JSON.stringify(lines)}.map(([row, look]) => "\\x1b[" + row + ";1H" + look + " " + text + " \\x1b[0m").join(""), done));
+    terminal.select(0, terminal.buffer.active.viewportY + 10, terminal.cols);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return true;
+  })()`);
+  const look = async () => {
+    const clip = await page.eval(`(() => { document.querySelector(".status-bar").style.visibility = "hidden"; const r = ${PANE}.session.el.querySelector(".xterm-screen").getBoundingClientRect(), whole = (v) => Math.floor(v * devicePixelRatio) / devicePixelRatio; return Object.assign({ scale: 1 }, ...Object.entries({ x: whole(r.x), y: whole(r.y), width: r.width, height: r.height }).map(([side, v]) => ({ [side]: v * require("electron").webFrame.getZoomFactor() }))); })()`);
+    return (await page.send("Page.captureScreenshot", { format: "png", clip })).data;
+  };
+  const seen = await look();
+  // The whole letters: the same with nothing cut off
+  await page.eval(`(async () => { const style = document.head.createEl("style", { attr: { id: "whole" }, text: ".xterm .xterm-rows > div { overflow: visible !important; }" }); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); return !!style; })()`);
+  const whole = await look();
+  return page.eval(`(async () => {
+    document.getElementById("whole").remove();
+    const { terminal } = ${PANE}.session, { width, height } = terminal._core._renderService.dimensions.css.cell, box = terminal.element.querySelector(".xterm-screen").getBoundingClientRect(), ratio = devicePixelRatio;
+    // Where a height of the terminal is in the picture, which begins at a whole dot, as its rows are drawn
+    const dot = (y) => Math.round((box.y + y) * ratio) - Math.floor(box.y * ratio);
+    const [seen, whole] = await Promise.all(${JSON.stringify([seen, whole])}.map(async (data) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + data;
+      await image.decode();
+      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height);
+    }));
+    // How much ink there is between two heights, in dots, by how far each dot is from the color behind it to that of the letters
+    const ink = ({ data, width: wide }, x, cells, from, to, fore, back) => {
+      const far = fore.map((v, i) => v - back[i]), full = far.reduce((sum, v) => sum + v * v, 0);
+      let sum = 0;
+      for (let v = dot(from); v < dot(to); v++) for (let u = Math.round((x - 0.4) * width * ratio); u < Math.round((x + cells + 0.4) * width * ratio); u++) {
+        const at = 4 * (v * wide + u);
+        sum += Math.max(0, far.reduce((sum, v, i) => sum + v * (data[at + i] - back[i]), 0) / full);
+      }
+      return sum;
+    };
+    const colorsOf = (row) => {
+      const span = terminal.element.querySelectorAll(".xterm-rows > div")[row - 1].firstElementChild, style = getComputedStyle(span), numbers = (color) => color.match(/[\\d.]+/g).map(Number);
+      const back = numbers(style.backgroundColor), page = numbers(getComputedStyle(${PANE}.el).backgroundColor);
+      return [numbers(style.color).slice(0, 3), (back[3] === 0 ? page : back).slice(0, 3)];
+    };
+    const out = {};
+    for (const [name, row] of Object.entries({ alone: 2, "above a color": 4, "on a color": 5, inverse: 7, selected: 11 })) {
+      let x = 1;
+      const plain = colorsOf(2), own = colorsOf(row), top = (row - 1) * height, cut = [];
+      for (const letter of ${JSON.stringify(STROKES)}) {
+        const cells = letter > "\\u1100" ? 2 : 1, inkOf = ink(whole, x, cells, 0, 3 * height, ...plain);
+        // A color of its own ends with the row; without one, a stroke may go over its edge, except onto the color of the next
+        const over = own[1].join() === plain[1].join() ? height : 0, under = name === "above a color" ? 0 : over;
+        const part = ink(seen, x, cells, top - over, top + height + under, ...own) / inkOf;
+        if (part < (over > 0 ? 0.9 : 0.7)) cut.push(letter + " " + part.toFixed(2));
+        x += cells + 1;
+      }
+      if (cut.length > 0) out[name] = cut;
+    }
+    terminal.clearSelection();
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return out;
+  })()`);
+};
 const height = async (percent) => { await page.eval(`(() => { ${PANE}.setHeight(${percent}); return true; })()`); };
 const dragTo = async (parts, pause) => {
   const grip = () => page.eval(`(() => { const r = ${PANE}.el.querySelector(".inside-tab-terminal-grip").getBoundingClientRect(), p = ${PANE}.el.parentElement.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + 4, top: p.top, whole: p.height }; })()`);
@@ -163,9 +238,27 @@ const dragTo = async (parts, pause) => {
   }
   await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.x, y, button: "left", clickCount: 1 });
 };
+const settings = (changed) => page.eval(`(async () => { await app.plugins.plugins["${ID}"].changeSettings(${JSON.stringify(changed)}); return true; })()`);
+// In which sizes a letter is cut off, by where it stands
+const cutNow = async () => {
+  const cut = {};
+  for (let fontSize = 10; fontSize <= 22; fontSize++) {
+    await settings({ fontSize });
+    await sleep(WINDOWS ? 600 : 150);
+    let now;
+    // The console of Windows may draw its own rows over those of the test
+    for (let left = WINDOWS ? 5 : 0; ; left--) {
+      try { now = await strokes(); } catch (error) { if (!left) throw error; }
+      if (now) break;
+    }
+    if (Object.keys(now).length > 0) cut[`${fontSize} pixels`] = now;
+  }
+  await settings({ fontSize: 14 });
+  return cut;
+};
 const metrics = (width, tall, ratio) => page.send("Emulation.setDeviceMetricsOverride", { width, height: tall, deviceScaleFactor: ratio, mobile: false });
 
-try {
+all: try {
   page = await app.connect();
   await app.hide(page);
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -174,6 +267,32 @@ try {
   await page.eval(`(async () => { app.workspace.leftSplit.collapse(); await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); await app.plugins.plugins["${ID}"].panes.toggle(); await new Promise((r) => setTimeout(r, 1500)); return true; })()`);
   await mixed();
   await page.eval(`(() => { ${PANE}.session.terminal.options.cursorBlink = false; ${PANE}.session.terminal.blur(); return true; })()`);
+  if (scale) {
+    // 0: the dots of the screen itself
+    await metrics(900, 900, 0);
+    await height(80);
+    check(`there are ${scale} dots a pixel`, await page.eval("devicePixelRatio") === Number(scale), await page.eval("devicePixelRatio"));
+    for (const family of fonts ? fonts.split(",") : ["", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Noto Sans Mono CJK KR", "Hack", "Menlo", "Monaco", "SF Mono", "Courier New", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
+      if (family && !await page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi_g").width; }; return ["serif", "sans-serif", "monospace"].some((other) => w("'${family}', " + other) !== w(other)); })()`)) continue;
+      await settings({ fontFamily: family });
+      const cut = await cutNow();
+      check(`letters are whole in the font ${family || "of Obsidian"}`, Object.keys(cut).length === 0, cut);
+      await run("node frame.mjs");
+      const broken = {};
+      for (let fontSize = 10; fontSize <= 22; fontSize++) {
+        await settings({ fontSize });
+        // In some fonts the line itself is not as high as a row
+        const whole = await page.eval(`(() => { const { terminal } = ${PANE}.session, { height } = terminal._core._renderService.dimensions.css.cell, c = document.createElement("canvas").getContext("2d"); c.font = terminal.options.fontSize * devicePixelRatio + "px " + terminal.options.fontFamily; const { actualBoundingBoxAscent: up, actualBoundingBoxDescent: down } = c.measureText("│"); return up + down >= height * devicePixelRatio; })()`);
+        const missing = whole ? await gaps() : 0;
+        if (missing > 0) broken[fontSize] = missing;
+      }
+      await settings({ fontSize: 14 });
+      await run("q");
+      check(`and a frame has no gap between two rows`, Object.keys(broken).length === 0, broken);
+      writeFileSync(join(work, `strokes-${family.replace(/\W+/g, "-") || "own"}-${scale}.json`), JSON.stringify(cut, null, 1));
+    }
+    break all;
+  }
   await sound("as it opens", "first");
 
   // Heights and widths
@@ -238,7 +357,6 @@ try {
   await metrics(1100, 800, 2);
 
   // Fonts
-  const settings = (changed) => page.eval(`(async () => { await app.plugins.plugins["${ID}"].changeSettings(${JSON.stringify(changed)}); return true; })()`);
   for (const size of [5, 9, 11, 13, 17, 24, 30]) {
     await settings({ fontSize: size });
     await sound(`letters of ${size} pixels`, size === 30 || size === 5 ? `letters-${size}` : undefined);
@@ -339,6 +457,20 @@ try {
     await sleep(200);
     await shot(`drop-${part}`);
   }
+  await page.eval(`(() => { ${PANE}.session.el.removeClass("is-dropped-on"); ${PANE}.find.close(); ${PANE}.session.terminal.blur(); return true; })()`);
+
+  // Letters, at the end: where one was chosen, xterm.js draws the color of it again when the size changes
+  await height(80);
+  await metrics(1100, 800, 1);
+  const cut = await cutNow();
+  check("in no size a letter is cut off", Object.keys(cut).length === 0, cut);
+  await metrics(1700, 1200, 1);
+  for (const factor of [0.9, 1.1, 1.25, 1.5]) {
+    await page.eval(`(() => { require("electron").webFrame.setZoomFactor(${factor}); return true; })()`);
+    const cut = await cutNow();
+    check(`nor zoomed to ${factor}`, Object.keys(cut).length === 0, cut);
+  }
+  await page.eval(`(() => { require("electron").webFrame.setZoomFactor(1); return true; })()`);
 } catch (error) {
   failures.push(String(error));
   log("FAIL", error);

@@ -43,6 +43,62 @@ function rowOf(families: string, size: number): { row: number; lineHeight: numbe
 	return { row, lineHeight: (row + 0.01) / letters };
 }
 
+// What goes lowest and highest in a line of text.
+const FAR = [...'_gjpqy,;|()[]{}QÅÊ'];
+// How far they are lifted at most, in dots of the screen: a font that goes lower does so in every terminal.
+const MOST = 4;
+
+/** Each of these letters as parts of its ink, by how far down from its base they are, in dots. */
+function inkOf(families: string, size: number): Map<number, number>[] {
+	const context = pen(), { canvas } = context, room = Math.ceil(1.5 * size);
+	canvas.width = room * FAR.length;
+	canvas.height = 2 * room;
+	context.font = `${size}px ${families}`;
+	FAR.forEach((letter, i) => { context.fillText(letter, (i + 0.25) * room, room); });
+	const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+	return FAR.map((_, i) => {
+		const rows = new Map<number, number>();
+		let all = 0;
+		for (let y = 0; y < canvas.height; y++) {
+			let ink = 0;
+			for (let x = i * room; x < (i + 1) * room; x++) ink += data[4 * (y * canvas.width + x) + 3];
+			if (ink > 0) rows.set(y - room, ink);
+			all += ink;
+		}
+		for (const [y, ink] of rows) rows.set(y, ink / all);
+		return rows;
+	});
+}
+
+/**
+ * How far the letters have to stand higher in a row than they would, in pixels
+ * of the page: a row has whole dots of the screen, and the strokes that go
+ * lowest, such as the whole of `_`, may come to lie below them. Where not all
+ * have room, the letter that loses most loses the least. `row` is its height,
+ * and `el` an element of the page that is seen.
+ */
+export function liftOf(el: HTMLElement, { fontFamily, fontSize }: Font, row: number): number {
+	const ratio = el.win.devicePixelRatio, height = row * ratio, letters = inkOf(fontFamily, fontSize * ratio);
+	// A row that is no whole number of dots may end a dot earlier.
+	const end = height - (Math.abs(height - Math.round(height)) < 0.02 ? 0 : 1);
+	// Only the page knows how it rounds: a line as those of the terminal, with something of no size on its base.
+	const line = el.createDiv({ cls: 'inside-tab-terminal-line', text: 'W' }), base = line.createSpan();
+	let best = 0, least = Infinity;
+	for (let lift = 0; lift <= MOST; lift++) {
+		line.setCssProps({ 'font-family': fontFamily, 'font-size': `${fontSize}px`, 'line-height': `${row - 2 * lift / ratio}px` });
+		const down = (base.getBoundingClientRect().bottom - line.getBoundingClientRect().top) * ratio;
+		const lost = Math.max(...letters.map((rows) => {
+			let lost = 0;
+			for (const [y, ink] of rows) if (down + y < -0.05 || down + y + 1 > end + 0.05) lost += ink;
+			return lost;
+		}));
+		// A tip that is hardly seen is no reason.
+		if (lost < least - 0.05) [best, least] = [lift, lost];
+	}
+	line.remove();
+	return best / ratio;
+}
+
 // The letters of Korean that the plugin has with it (font/hangul.py), and what they are called on a page, before their
 // size in percent.
 const HANGUL = 'inside-tab-terminal-hangul-';

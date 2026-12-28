@@ -197,6 +197,29 @@
 	background-color: transparent;
 }
 
+/* The letters stand a little higher where their lowest strokes would be below
+   the row (fonts.ts). What then goes over the row above is seen, as the lines of
+   a box go from one row into the next, but no more than that. xterm.js cuts it
+   off in the element itself. */
+.inside-tab-terminal-screen .xterm-rows > div {
+	overflow: clip !important;
+	overflow-clip-margin: 3px;
+}
+
+.inside-tab-terminal-screen .xterm-rows > div > span {
+	line-height: calc(1lh - 2 * var(--inside-tab-terminal-lift, 0px));
+}
+
+/* What fonts.ts measures them with. */
+.inside-tab-terminal-line {
+	position: absolute;
+	visibility: hidden;
+}
+
+.inside-tab-terminal-line > span {
+	display: inline-block;
+}
+
 /* What follows is xterm.css of @xterm/xterm 6.0.0, as it is. */
 /**
  * Copyright (c) 2014 The xterm.js authors. All rights reserved.

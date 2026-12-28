@@ -37,7 +37,8 @@ export function stillRun(pids) {
 }
 
 // Puts the plugin into the vault, opens the vault in Obsidian, and returns the app and a way to stop it
-export function openObsidian(t, { work, pluginDir, obsidian, port }) {
+// (`scale`: the dots to a pixel, as on a screen that has so many. One that is only emulated rounds in another way)
+export function openObsidian(t, { work, pluginDir, obsidian, port, scale }) {
   t.write(".obsidian/community-plugins.json", JSON.stringify([ID]));
   t.write(".obsidian/app.json", JSON.stringify({ nativeMenus: false, settingsPopoutWindow: false }));
   for (const file of ["main.js", "manifest.json", "styles.css"]) {
@@ -46,7 +47,7 @@ export function openObsidian(t, { work, pluginDir, obsidian, port }) {
   const profile = join(work, "profile");
   mkdirSync(profile, { recursive: true });
   writeFileSync(join(profile, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000003: { path: t.vault, ts: Date.now(), open: true } }, updateDisabled: true }));
-  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run"], { stdio: "ignore", detached: true });
+  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])], { stdio: "ignore", detached: true });
   return {
     connect: () => connect(port),
     // Keeps the window of the test out of the way, clear as glass: a minimized one is not drawn, and gives no screenshot.

@@ -66,13 +66,14 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.8.0 was checked inside the desktop app of Obsidian, in 1.16.2 and in 1.13.4, the oldest version it supports, on a Mac and on Linux (Debian 13) with bash, and in 1.16.2 on Windows 11 with PowerShell. Its shell was also checked by itself on Ubuntu 24.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
+0.8.1 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
 
 What is not as it could be:
 
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.
+- **In a few small sizes a letter with a mark on top,** such as Å, loses the tip of the mark where the row has a color of its own. The rest of a letter, and `_`, are whole in every size from 10 to 22 pixels.
 - **Chinese and Japanese, and signs as wide as they are,** such as 「」, still come from the system, with a gap after each when your font has none.
 - **Emoji that are newer than Unicode 15** take one cell and not two.
 
@@ -90,7 +91,7 @@ npm run build   # type check, then the main.js to install
 The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault that they make, and check it through the debugging port of the app: `node e2e/terminal.mjs <work folder> <folder with the three files> <Obsidian program> <label>`, and the others in the same way.
 
 - `terminal.mjs`: what the plugin does.
-- `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts. Its pictures are in the work folder.
+- `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, and no letter cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
 - `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.
