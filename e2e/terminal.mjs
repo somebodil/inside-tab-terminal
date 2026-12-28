@@ -517,6 +517,8 @@ const look = async () => {
     const wanted = await page.eval(`(async () => { app.changeTheme("${theme}"); await new Promise((r) => setTimeout(r, 600)); return getComputedStyle(document.body).backgroundColor; })()`);
     const { background } = await screen(), rgb = `rgb(${[1, 3, 5].map((at) => parseInt(background.slice(at, at + 2), 16)).join(", ")})`;
     check(`the terminal takes over the theme ${theme} at once`, rgb === wanted, { wanted, background });
+    const text = await page.eval(`(() => { const { session } = ${PANE}, light = (color) => { const [r, g, b] = [1, 3, 5].map((at) => (parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2); return 0.21 * r + 0.72 * g + 0.07 * b + 0.05; }; const { found } = session.find(() => {}).marks(), { foreground } = session.terminal.options.theme; session.endFind(); return { found, foreground, contrast: Math.max(light(found) / light(foreground), light(foreground) / light(found)) }; })()`);
+    check(`and words that are found can be read in it`, text.contrast > 3 && text.found !== background.slice(0, 7), { ...text, background });
     await page.screenshot(join(work, `${theme}.png`));
   }
 

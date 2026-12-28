@@ -61,6 +61,7 @@ export function themeOf(): ITheme {
 export function marksOf(): Marks {
 	return withColors((color) => {
 		const over = (variable: string) => color('--background-primary', variable).slice(0, 7);
-		return { found: over('--text-highlight-bg'), current: over('--interactive-accent') };
+		// Obsidian 1.16 has the second one, and takes the first one from themes that have it.
+		return { found: over('--text-highlight-bg, var(--highlight-background-yellow)'), current: over('--interactive-accent') };
 	});
 }
