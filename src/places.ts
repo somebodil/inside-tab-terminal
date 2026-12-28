@@ -12,7 +12,8 @@ export interface PrintedPlace {
 
 const PRINTED = [
 	/File "([^"]+)", line (\d+)/g,
-	/((?:[A-Za-z]:[\\/])?[\p{L}\p{N}_@.+\-~\\/]*[\p{L}\p{N}_-]\.?[\p{L}\p{N}_]+)(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))/gu,
+	// From the start of a word only, and up to a letter that ends a name: a long text without a space is read once.
+	/(?<![\p{L}\p{N}_@.+\-~\\/])((?:[A-Za-z]:[\\/])?[\p{L}\p{N}_@.+\-~\\/]+(?<=[\p{L}\p{N}_-]\.?[\p{L}\p{N}_]))(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))/gu,
 ];
 
 export function placesIn(printed: string): PrintedPlace[] {

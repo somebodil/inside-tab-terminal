@@ -19,7 +19,9 @@ export interface Settings {
 	closeKeys: string;
 	nextKeys: string;
 	previousKeys: string;
+	findKeys: string;
 	runKeys: string;
+	runTextKeys: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -47,8 +49,11 @@ export const DEFAULT_SETTINGS: Settings = {
 	closeKeys: 'Ctrl+W, Cmd+W',
 	nextKeys: Platform.isMacOS ? 'Cmd+]' : 'Ctrl+PageDown',
 	previousKeys: Platform.isMacOS ? 'Cmd+[' : 'Ctrl+PageUp',
+	// Elsewhere Ctrl+F is a key of the shell.
+	findKeys: Platform.isMacOS ? 'Cmd+F' : 'Ctrl+Shift+F',
 	// Elsewhere Ctrl+R is a key of many an editor.
 	runKeys: Platform.isMacOS ? 'Shift+F10, Ctrl+R' : 'Shift+F10',
+	runTextKeys: 'Shift+F9',
 };
 
 /** The settings that are not as they come, which are all that is saved: some come otherwise on another system. */

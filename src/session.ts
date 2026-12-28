@@ -1,12 +1,16 @@
 // A terminal: the screen of xterm.js and the shell behind it. It lives on while
 // it is hidden.
 import type { FitAddon } from '@xterm/addon-fit';
-import type { ILink, ITheme, Terminal } from '@xterm/xterm';
+import type { ILink, Terminal } from '@xterm/xterm';
 import { Platform } from 'obsidian';
-import { fixedWidthOf } from './fonts';
+import { marksOf, themeOf } from './colors';
+import { Finder } from './finder';
+import { fixedWidthOf, lineHeightOf } from './fonts';
+import { cellsAt, lineAround } from './lines';
 import { placesIn } from './places';
 import { Shell, TOLD } from './shell';
 import type { System } from './shell';
+import { urlsIn } from './urls';
 
 export const SYSTEM: System = Platform.isWin ? 'windows' : Platform.isMacOS ? 'mac' : 'linux';
 
@@ -19,48 +23,17 @@ export interface SessionHost {
 	opener(session: Session, path: string, folder: string, line: number, column: number): (() => void) | null;
 	/** The shell ended by itself and well: it goes. */
 	done(session: Session): void;
+	/** Whether a drag brings files, whose paths a terminal can take. */
+	takes(evt: DragEvent): boolean;
+	dropped(session: Session, evt: DragEvent): void;
 }
 
-// The colors of a terminal, plain and bright, by those of Obsidian.
-const COLORS = [
-	['red', 'brightRed', '--color-red'],
-	['green', 'brightGreen', '--color-green'],
-	['yellow', 'brightYellow', '--color-yellow'],
-	['blue', 'brightBlue', '--color-blue'],
-	['magenta', 'brightMagenta', '--color-purple'],
-	['cyan', 'brightCyan', '--color-cyan'],
-] as const;
+// A link is looked for in so many rows before and after the one that the mouse is on.
+const LINK_ROWS = 12;
 
-/** The colors of the theme of Obsidian, as the terminal takes them: worked out, without variables. */
-function themeOf(): ITheme {
-	// In the page itself: a hidden terminal is not in it, and has no colors.
-	const probe = activeDocument.body.createSpan();
-	const color = (variable: string): string => {
-		probe.setCssStyles({ color: `var(${variable})` });
-		return getComputedStyle(probe).color;
-	};
-	const background = color('--background-primary'), foreground = color('--text-normal');
-	const dark = activeDocument.body.hasClass('theme-dark');
-	const theme: ITheme = {
-		background,
-		foreground,
-		cursor: color('--interactive-accent'),
-		cursorAccent: background,
-		selectionBackground: color('--text-selection'),
-		scrollbarSliderBackground: color('--scrollbar-thumb-bg'),
-		scrollbarSliderHoverBackground: color('--scrollbar-active-thumb-bg'),
-		scrollbarSliderActiveBackground: color('--scrollbar-active-thumb-bg'),
-		// Black and white are the ends of the theme: what is meant to be seen
-		// on the background is, in a light theme as in a dark one.
-		black: dark ? color('--color-base-40') : foreground,
-		brightBlack: color('--text-faint'),
-		white: dark ? foreground : color('--text-muted'),
-		brightWhite: foreground,
-	};
-	for (const [plain, bright, variable] of COLORS) theme[plain] = theme[bright] = color(variable);
-	probe.remove();
-	return theme;
-}
+// How long a shell that starts may take until it asks for a line, and how long
+// it says nothing more when it does, in milliseconds.
+const START = 5000, QUIET = 400;
 
 export class Session {
 	readonly el = createDiv({ cls: 'inside-tab-terminal-screen' });
@@ -71,6 +44,10 @@ export class Session {
 	private terminal: Terminal | null = null;
 	private fitter: FitAddon | null = null;
 	private shell: Shell | null = null;
+	private finder: Finder | null = null;
+	// When the shell started, and when it showed something last.
+	private started = 0;
+	private heard = 0;
 	private closed = false;
 	// The code that the terminal told of its shell.
 	private code = 0;
@@ -78,13 +55,40 @@ export class Session {
 	constructor(host: SessionHost, folder: string) {
 		this.host = host;
 		this.folder = folder;
+		// Before xterm.js, which takes a paste as it is.
+		this.el.addEventListener('paste', (evt) => {
+			evt.preventDefault();
+			evt.stopPropagation();
+			this.paste(evt.clipboardData?.getData('text/plain') ?? '');
+		}, { capture: true });
+		const over = (evt: DragEvent) => {
+			if (!host.takes(evt)) return;
+			evt.preventDefault();
+			evt.stopPropagation();
+			evt.dataTransfer!.dropEffect = 'copy';
+			this.el.addClass('is-dropped-on');
+		};
+		this.el.addEventListener('dragenter', over);
+		this.el.addEventListener('dragover', over);
+		this.el.addEventListener('dragleave', (evt) => {
+			if (!this.el.contains(evt.relatedTarget as Node | null)) this.el.removeClass('is-dropped-on');
+		});
+		this.el.addEventListener('drop', (evt) => {
+			this.el.removeClass('is-dropped-on');
+			if (!host.takes(evt)) return;
+			evt.preventDefault();
+			evt.stopPropagation();
+			host.dropped(this, evt);
+		});
 	}
 
 	/** Makes the screen, in an element that is on the page by now, and starts the shell. */
 	async open(): Promise<void> {
 		if (this.terminal) return;
 		// Only when a terminal is opened, as it is most of main.js.
-		const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
+		const [{ Terminal }, { FitAddon }, { UnicodeGraphemesAddon }] = await Promise.all([
+			import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode-graphemes'),
+		]);
 		const font = await this.font();
 		if (this.closed || this.terminal) return;
 		const terminal = this.terminal = new Terminal({
@@ -94,21 +98,40 @@ export class Session {
 			cursorStyle: 'bar',
 			cursorWidth: 2,
 			cursorInactiveStyle: 'outline',
-			lineHeight: 1.25,
 			// Colors that a program chose for a black screen stay readable on a light one.
 			minimumContrastRatio: 4.5,
 			scrollback: 10000,
+			// What marks places in the text, and the widths of characters, are not settled in xterm.js.
+			allowProposedApi: true,
+			// The links that a program names itself (OSC 8): their text may say something else.
+			linkHandler: {
+				activate: (evt, url) => this.follow(evt, () => this.browse(url), true),
+				hover: (_evt, url) => this.hint(url),
+				leave: () => this.hint(),
+			},
 			// Shift+drag selects text also in programs that take the mouse; on a Mac it is Option.
 			macOptionClickForcesSelection: true,
 			...(SYSTEM === 'windows' ? { windowsPty: { backend: 'conpty' as const, buildNumber: 22000 } } : {}),
 		});
 		this.fitter = new FitAddon();
 		terminal.loadAddon(this.fitter);
+		// Else an emoji has one cell, and two for the programs that draw around it.
+		terminal.loadAddon(new UnicodeGraphemesAddon());
 		terminal.open(this.el);
 		terminal.attachCustomKeyEventHandler((evt) => this.takesKey(evt));
 		terminal.onData((text) => this.typed(text));
 		terminal.onBinary((text) => this.shell?.type(Uint8Array.from(text, (char) => char.charCodeAt(0))));
 		terminal.onResize(({ cols, rows }) => this.shell?.resize(cols, rows));
+		// On a screen with other dots, a row gets another height in the same room.
+		const screen = this.el.querySelector<HTMLElement>('.xterm-screen')!;
+		const dots = () => Math.round(parseFloat(screen.style.height) / terminal.rows * this.el.win.devicePixelRatio);
+		let before = dots();
+		terminal.onRender(() => {
+			const now = dots();
+			if (now === before) return;
+			before = now;
+			this.fit();
+		});
 		terminal.parser.registerOscHandler(TOLD, (told) => this.told(told));
 		terminal.parser.registerOscHandler(7, (url) => {
 			const path = /^file:\/\/[^/]*(\/.*)$/.exec(url)?.[1];
@@ -125,12 +148,12 @@ export class Session {
 	/** Takes over the font of the settings, if it is another one. */
 	async useFont(): Promise<void> {
 		if (!this.terminal) return;
-		const { fontSize, fontFamily } = await this.font();
+		const font = await this.font();
 		// Closed meanwhile.
 		if (!this.terminal) return;
 		const { options } = this.terminal;
-		if (options.fontSize === fontSize && options.fontFamily === fontFamily) return;
-		Object.assign(options, { fontSize, fontFamily });
+		if (options.fontSize === font.fontSize && options.fontFamily === font.fontFamily && options.lineHeight === font.lineHeight) return;
+		Object.assign(options, font);
 		this.fit();
 	}
 
@@ -138,21 +161,21 @@ export class Session {
 	useTheme(): void {
 		if (!this.terminal) return;
 		this.terminal.options.theme = themeOf();
+		this.finder?.draw();
 		void this.useFont();
 	}
 
 	/** Makes as many columns and rows as there is room for. */
 	fit(): void {
 		// Hidden, it has no size, and the shell keeps the one it had.
-		if (this.el.clientWidth > 0 && this.el.clientHeight > 0) this.fitter?.fit();
+		if (this.el.clientWidth === 0 || this.el.clientHeight === 0) return;
+		this.fitter?.fit();
+		// The height of a row is known to a pixel in all of them: out of few rows, one too many can come.
+		this.fitter?.fit();
 	}
 
 	focus(): void {
 		this.terminal?.focus();
-	}
-
-	hasFocus(): boolean {
-		return this.el.contains(this.el.ownerDocument.activeElement);
 	}
 
 	/** Whether a program such as vim has the whole screen. */
@@ -160,14 +183,47 @@ export class Session {
 		return this.terminal?.buffer.active.type === 'alternate';
 	}
 
-	/** Types a line into the shell, and Enter; into a new one when it has ended. */
-	run(line: string): void {
+	/**
+	 * Runs a text in the shell, a new one when it has ended. A program that has
+	 * the whole screen gets the text without Enter; false when it does not tell
+	 * a text from keys, and would take each letter as one.
+	 */
+	async run(text: string): Promise<boolean> {
 		this.start();
-		this.typed(`${line}\r`);
+		await this.asks();
+		if (!this.terminal) return true;
+		const { bracketedPasteMode } = this.terminal.modes, full = this.fullScreen();
+		if (full && !bracketedPasteMode) return false;
+		// To a shell that takes it for typed, a tab is the key that completes words.
+		this.paste(bracketedPasteMode ? text : text.replace(/\t/g, '    '));
+		if (!full) this.typed('\r');
+		return true;
+	}
+
+	/** Takes a text in at once. The signs in it that control a terminal go: one of them would end the text early, and the rest would run. */
+	paste(text: string): void {
+		this.terminal?.paste(text.replace(/[^\P{Cc}\t\r\n]/gu, ''));
+	}
+
+	selected(): string {
+		return this.terminal?.getSelection() ?? '';
+	}
+
+	/** Starts to find words; `told` hears which one it is at, from 1, and how many there are. */
+	find(told: (at: number, of: number) => void): Finder | null {
+		this.endFind();
+		this.finder = this.terminal && new Finder(this.terminal, marksOf, told);
+		return this.finder;
+	}
+
+	endFind(): void {
+		this.finder?.close();
+		this.finder = null;
 	}
 
 	close(): void {
 		this.closed = true;
+		this.endFind();
 		this.shell?.end();
 		this.shell = null;
 		this.terminal?.dispose();
@@ -175,26 +231,42 @@ export class Session {
 		this.el.remove();
 	}
 
-	private async font(): Promise<{ fontSize: number; fontFamily: string }> {
+	private async font(): Promise<{ fontSize: number; fontFamily: string; lineHeight: number }> {
 		const wanted = () => this.host.look.fontFamily || getComputedStyle(activeDocument.body).getPropertyValue('--font-monospace');
 		// A font that is still to load has no widths of its own.
 		await activeDocument.fonts.load(`16px ${wanted()}`).catch(() => { /* not a list of fonts */ });
-		return { fontSize: this.host.look.fontSize, fontFamily: fixedWidthOf(wanted()) };
+		const fontFamily = fixedWidthOf(wanted());
+		const { fontSize } = this.host.look;
+		return { fontSize, fontFamily, lineHeight: lineHeightOf(fontFamily, fontSize) };
 	}
 
 	private start(): void {
 		if (!this.terminal || this.shell) return;
 		this.code = 0;
+		this.started = this.heard = Date.now();
 		this.current = this.folder;
 		const shell = this.shell = new Shell(SYSTEM, this.terminal.cols, this.terminal.rows);
 		shell.start(this.host.command, this.folder, {
-			shown: (bytes) => this.terminal?.write(bytes),
+			shown: (bytes) => {
+				this.heard = Date.now();
+				this.terminal?.write(bytes);
+			},
 			ended: (code, error) => {
 				if (error) this.terminal?.write(`${error}\r\n`);
 				// After what it still showed.
 				this.terminal?.write('', () => this.over(code ?? (error ? 1 : this.code)));
 			},
 		});
+	}
+
+	/** Waits until a shell that has just started asks for a line: before that, a long one is cut off, and lines are shown twice. */
+	private async asks(): Promise<void> {
+		while (this.terminal && Date.now() - this.started < START) {
+			// A prompt is what it says last, and the cursor stands behind it.
+			const prompts = this.terminal.buffer.active.cursorX > 0 && Date.now() - this.heard > QUIET;
+			if (this.terminal.modes.bracketedPasteMode || prompts) return;
+			await sleep(50);
+		}
 	}
 
 	private told(told: string): boolean {
@@ -233,27 +305,53 @@ export class Session {
 		return evt.code !== 'KeyV';
 	}
 
-	/** The places in files that a row shows, as links; the row from 1. */
-	private linksOn(row: number): ILink[] {
-		const line = this.terminal?.buffer.active.getLine(row - 1);
-		if (!line) return [];
-		// A character of Korean takes two cells, so the cell of each character is noted.
-		let text = '';
-		const cells: number[] = [];
-		for (let x = 0; x < line.length; x++) {
-			const cell = line.getCell(x);
-			if (!cell || cell.getWidth() === 0) continue;
-			const chars = cell.getChars() || ' ';
-			for (let i = 0; i < chars.length; i++) cells.push(x);
-			text += chars;
-		}
-		return placesIn(text).flatMap(({ from, to, path, line: number, column }) => {
-			const open = this.host.opener(this, path, this.current, number, column);
-			return open ? [{
-				range: { start: { x: cells[from] + 1, y: row }, end: { x: cells[to - 1] + 1, y: row } },
+	/** The links on a row, from 1: addresses of the web, and places in files. Each may go over several rows. */
+	private linksOn(y: number): ILink[] {
+		const buffer = this.terminal?.buffer.active;
+		if (!buffer?.getLine(y - 1)) return [];
+		const { row, texts } = lineAround(buffer, y - 1, LINK_ROWS), text = texts.join('');
+		const cells = (index: number): [number, number, number] => {
+			let at = 0;
+			while (index >= texts[at].length) index -= texts[at++].length;
+			return [row + at + 1, ...cellsAt(buffer.getLine(row + at)!, index)];
+		};
+		const link = (from: number, to: number, link: Pick<ILink, 'activate' | 'hover' | 'decorations'>): ILink => {
+			const [startRow, start] = cells(from), [endRow, , end] = cells(to - 1);
+			return {
+				range: { start: { x: start + 1, y: startRow }, end: { x: end, y: endRow } },
 				text: text.slice(from, to),
-				activate: open,
-			}] : [];
-		});
+				leave: () => this.hint(),
+				...link,
+			};
+		};
+		const urls = urlsIn(text);
+		const places = placesIn(text).filter(({ from, to }) => !urls.some((url) => from < url.to && url.from < to));
+		return [
+			...urls.map(({ from, to, url }) => link(from, to, {
+				activate: (evt) => this.follow(evt, () => this.browse(url), true),
+				hover: () => this.hint(url),
+				decorations: { underline: true, pointerCursor: false },
+			})),
+			...places.flatMap(({ from, to, path, line, column }) => {
+				const open = this.host.opener(this, path, this.current, line, column);
+				return open ? [link(from, to, { activate: (evt) => this.follow(evt, open, false) })] : [];
+			}),
+		];
+	}
+
+	/** Follows a link that was clicked, and not one in which text was selected; one that leaves Obsidian only with Cmd or Ctrl. */
+	private follow(evt: MouseEvent, go: () => void, held: boolean): void {
+		if (evt.button !== 0 || this.terminal?.hasSelection()) return;
+		if (!held || (SYSTEM === 'mac' ? evt.metaKey : evt.ctrlKey)) go();
+	}
+
+	private browse(url: string): void {
+		window.open(url);
+	}
+
+	/** Says where a link goes while the mouse is on it. */
+	private hint(url?: string): void {
+		if (url) this.el.title = `${url}\n${SYSTEM === 'mac' ? 'Cmd' : 'Ctrl'}+click to open`;
+		else this.el.removeAttribute('title');
 	}
 }

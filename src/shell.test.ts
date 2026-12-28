@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import test from 'node:test';
 import { Shell, frame, runLine, shellWord, sizeBytes, startOf } from './shell.ts';
 import type { System } from './shell.ts';
@@ -57,6 +58,17 @@ test('a shell that is ended takes what runs in it along', { skip: HERE === 'wind
 	assert.throws(() => process.kill(pid, 0));
 });
 
+test('and so does one whose Obsidian was killed: all it hears is the end of its input', { skip: HERE === 'windows' }, async () => {
+	const { shell, until, type, shown } = await run();
+	type('sleep 47 & echo "pids=$!.$$."; wait\r');
+	await until(/pids=\d+\.\d+\./);
+	const pids = /pids=(\d+)\.(\d+)\./.exec(shown())!.slice(1).map(Number);
+	(shell as unknown as { process: ChildProcess }).process.stdin!.end();
+	await until('end');
+	await new Promise((r) => setTimeout(r, 300));
+	for (const pid of pids) assert.throws(() => process.kill(pid, 0));
+});
+
 test('a shell that is not there says so and ends', { skip: HERE === 'windows' }, async () => {
 	const { until, shown } = await run('/no/such-shell');
 	await until('end');
@@ -67,8 +79,12 @@ test('a shell that is not there says so and ends', { skip: HERE === 'windows' },
 test('a path is one word in every shell', () => {
 	assert.equal(shellWord("/a b/it's.py", 'bash -l'), `'/a b/it'\\''s.py'`);
 	assert.equal(shellWord("C:\\a b\\it's.py", 'powershell.exe -NoLogo'), "'C:\\a b\\it''s.py'");
-	assert.equal(shellWord('C:\\a.py', '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo'), "'C:\\a.py'");
+	assert.equal(shellWord('C:\\a.py', '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo'), 'C:\\a.py');
 	assert.equal(shellWord('C:\\a b.py', 'cmd'), '"C:\\a b.py"');
+	assert.equal(shellWord('C:\\a&b.py', 'cmd.exe /d'), '"C:\\a&b.py"');
+	assert.equal(shellWord('C:\\a,$b.py', 'pwsh'), "'C:\\a,$b.py'");
+	assert.equal(shellWord('/a/b-c_1.py', 'zsh'), '/a/b-c_1.py');
+	for (const path of ['/a/$(id)', '/a/`id`', '/a;b', '/a/한글', '/a!b', '/~a', '/a*']) assert.equal(shellWord(path, '$SHELL -l'), `'${path}'`);
 	assert.equal(shellWord('C:\\a.py', '"C:\\Program Files\\Git\\bin\\bash.exe" -l'), "'C:\\a.py'");
 });
 

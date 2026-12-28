@@ -54,11 +54,14 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	const size = `stty columns ${columns} rows ${rows}`;
 	// `script` takes no socket for its input, which is what Node.js gives, so
 	// `cat` hands it on through a pipe. The code comes after the shell has
-	// ended, and then `cat` still waits: the end of the input ends it.
+	// ended, and then `cat` still waits: the end of the input ends it. That is
+	// also all that is heard of an Obsidian that was killed, and hangs up
+	// everything here: by itself `script` would stay, and the shell with it.
+	const input = '{ cat; kill -HUP 0; }';
 	if (system === 'mac') {
 		return {
 			program: '/bin/sh',
-			args: ['-c', `cat | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${TELL('exit', '$?')}; }`, `${size}; ${TELL('tty', '$(tty)')}; exec ${command}`],
+			args: ['-c', `${input} | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${TELL('exit', '$?')}; }`, `${size}; ${TELL('tty', '$(tty)')}; exec ${command}`],
 			env: own,
 		};
 	}
@@ -67,7 +70,7 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	const inner = `${size} echo; ${TELL('tty', '$(tty)')}; SHELL=${quoted(env.SHELL ?? '/bin/sh')}; export SHELL; exec ${command}`;
 	return {
 		program: '/bin/sh',
-		args: ['-c', `cat | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${TELL('exit', '$?')}; }`, inner],
+		args: ['-c', `${input} | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${TELL('exit', '$?')}; }`, inner],
 		env: own,
 	};
 }
@@ -89,10 +92,12 @@ export function sizeBytes(columns: number, rows: number): Uint8Array {
 	return bytes;
 }
 
-/** A path as one word of a line typed into the shell that `command` starts. */
+/** A path as one word of a line for the shell that `command` starts: as it is, or in quotes when a sign in it means something there. */
 export function shellWord(path: string, command: string): string {
 	const shell = /^\s*(?:"([^"]+)"|(\S+))/.exec(command);
 	const name = (shell?.[1] ?? shell?.[2] ?? '').split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
+	const windows = ['powershell', 'pwsh', 'cmd'].includes(name);
+	if ((windows ? /^[\w:\\./-]+$/ : /^[\w@%+=:,./-]+$/).test(path)) return path;
 	if (name === 'powershell' || name === 'pwsh') return `'${path.replace(/'/g, "''")}'`;
 	if (name === 'cmd') return `"${path}"`;
 	return quoted(path);
@@ -119,6 +124,7 @@ export class Shell {
 	private process: ChildProcessWithoutNullStreams | null = null;
 	private device = '';
 	private size: [number, number];
+	private sizing = false;
 	private readonly system: System;
 
 	constructor(system: System, columns: number, rows: number) {
@@ -189,7 +195,13 @@ export class Shell {
 			this.process.stdin.write(frame(1, sizeBytes(columns, rows)));
 			return;
 		}
-		if (!this.device) return;
-		execFile('stty', [this.system === 'mac' ? '-f' : '-F', this.device, 'columns', String(columns), 'rows', String(rows)], () => {});
+		// One at a time: the last one that is done has to be the last size.
+		if (!this.device || this.sizing) return;
+		this.sizing = true;
+		const { size } = this;
+		execFile('stty', [this.system === 'mac' ? '-f' : '-F', this.device, 'columns', String(columns), 'rows', String(rows)], () => {
+			this.sizing = false;
+			if (this.size !== size) this.sendSize();
+		});
 	}
 }

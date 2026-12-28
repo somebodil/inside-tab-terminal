@@ -26,7 +26,9 @@ const GROUPS = [
 		text('closeKeys', 'In a terminal: close it', 'Empty to leave the key to the shell. A program that has the whole screen, such as vim, still gets those with Ctrl.'),
 		text('nextKeys', 'In a terminal: the next one', 'With one terminal only, the key goes to Obsidian.'),
 		text('previousKeys', 'In a terminal: the one before', 'With one terminal only, the key goes to Obsidian.'),
+		text('findKeys', 'In a terminal: find', 'Empty to leave the key to the shell.'),
 		text('runKeys', 'Run the file in the terminal', 'In a terminal these keys go to the shell.'),
+		text('runTextKeys', 'Run the selected text or the line in the terminal', 'In a terminal these keys go to the shell.'),
 	),
 	group('Look',
 		{

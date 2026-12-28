@@ -1,9 +1,9 @@
 // The plugin inside the desktop app of Obsidian, on a vault made for the test.
-// usage: node e2e/terminal.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port]
+// usage: node e2e/terminal.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. links,look]
 import { join } from "node:path";
-import { ID, openObsidian, ready, sleep, testVault } from "./obsidian.mjs";
+import { ID, openObsidian, ready, sleep, stillRun, testVault } from "./obsidian.mjs";
 
-const [work, pluginDir, obsidian, label, port] = process.argv.slice(2);
+const [work, pluginDir, obsidian, label, port, chosenParts] = process.argv.slice(2);
 const t = testVault(work, label);
 const { write, bytesOf, check, log, failures } = t;
 const WINDOWS = process.platform === "win32", MAC = process.platform === "darwin";
@@ -15,7 +15,8 @@ write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F10: 121, F12: 123, Enter: 13, Tab: 9, PageUp: 33, PageDown: 34, "[": 219, "]": 221 };
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, PageUp: 33, PageDown: 34, "[": 219, "]": 221 };
+const FIND = MAC ? ["f", ["Meta"]] : ["f", ["Ctrl", "Shift"]], HELD = MAC ? 4 : 2;
 const NEXT = MAC ? ["]", ["Meta"]] : ["PageDown", ["Ctrl"]], PREVIOUS = MAC ? ["[", ["Meta"]] : ["PageUp", ["Ctrl"]];
 const press = async (page, key, mods = []) => {
   const modifiers = mods.reduce((sum, mod) => sum | { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 }[mod], 0);
@@ -70,8 +71,39 @@ const click = async (selector, button = "left") => {
   await sleep(300);
 };
 
+// Where a text is on the screen of the terminal: the middle of its first character, and of its last
+const placeOf = (text) => page.eval(`(() => {
+  const { terminal } = ${PANE}.session, buffer = terminal.buffer.active, { width, height } = terminal._core._renderService.dimensions.css.cell;
+  const box = terminal.element.querySelector(".xterm-screen").getBoundingClientRect();
+  for (let y = buffer.viewportY + terminal.rows - 1; y >= buffer.viewportY; y--) {
+    const line = buffer.getLine(y), cells = [];
+    let shown = "";
+    for (let x = 0; x < line.length; x++) {
+      const cell = line.getCell(x);
+      if (cell.getWidth()) for (const char of cell.getChars() || " ") { shown += char; for (let i = 0; i < char.length; i++) cells.push(x); }
+    }
+    const at = shown.indexOf(${JSON.stringify(text)});
+    if (at < 0) continue;
+    const point = (cell) => ({ x: box.x + (cell + 0.5) * width, y: box.y + (y - buffer.viewportY + 0.5) * height });
+    return { from: point(cells[at]), to: point(cells[at + ${text.length} - 1]) };
+  }
+  return null;
+})()`);
+const mouse = (type, at, modifiers = 0, button = "left") => page.send("Input.dispatchMouseEvent", { type, ...at, button: type === "mouseMoved" && !button ? "none" : button, buttons: type === "mouseReleased" ? 0 : button === "left" ? 1 : button === "right" ? 2 : 0, clickCount: 1, modifiers });
+const clickText = async (text, modifiers = 0, button = "left") => {
+  const at = await placeOf(text);
+  if (!at) return;
+  // From elsewhere: the terminal looks for a link when the mouse comes to another cell
+  await mouse("mouseMoved", { x: at.from.x + 40, y: at.from.y + 40 }, modifiers, "");
+  await mouse("mouseMoved", at.from, modifiers, "");
+  await sleep(100);
+  await mouse("mousePressed", at.from, modifiers, button);
+  await mouse("mouseReleased", at.from, modifiers, button);
+  await sleep(400);
+};
+const typed = async (text) => { await page.send("Input.insertText", { text }); await sleep(150); };
+
 const focusTerminal = () => page.eval(`(() => { ${PANE}.session.focus(); return true; })()`);
-const running = (pids) => pids.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
 
 const shell = async () => {
   await open("a.md");
@@ -205,7 +237,7 @@ const several = async () => {
   await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); return true; })()`);
   await sleep(WINDOWS ? 2500 : 1000);
   const left = await state();
-  const alive = running(pids);
+  const alive = stillRun(pids);
   check("a tab that is closed ends its shells", left.panes === 1 && left.file === "b.md" && pids.length === 1 && alive.length === 0, { left, pids, alive });
   await focusTerminal();
   await page.eval(`(() => { window.__closed = ${PANE}; window.__closed.hadFocus = true; return true; })()`);
@@ -235,21 +267,12 @@ const files = async () => {
   await shows(PROMPT);
   await enter(`${CLEAR}; echo 'b.md:1:9 한글 a.md:3'`);
   await sleep(800);
-  const links = await page.eval(`(() => {
-    const { session } = ${PANE}, buffer = session.terminal.buffer.active;
-    let row = 0;
-    for (let y = 0; y < buffer.length; y++) if (buffer.getLine(y).translateToString(true).startsWith("b.md:1:9")) row = y + 1;
-    window.__links = session.linksOn(row);
-    return window.__links.map((l) => [l.text, l.range.start.x, l.range.end.x]);
-  })()`);
-  check("places of files are links, also after Korean", JSON.stringify(links) === JSON.stringify([["b.md:1:9", 1, 8], ["a.md:3", 15, 20]]), links);
-  const follow = async (n) => {
-    await page.eval(`(() => { window.__links[${n}].activate(); return true; })()`);
-    await sleep(500);
-    return page.eval(`(() => { const v = app.workspace.getMostRecentLeaf().view, c = v.editor.getCursor(); return { file: v.file.path, line: c.line, ch: c.ch }; })()`);
-  };
-  const there = await follow(0), after = await state(), here = await follow(1);
-  check("a link opens the file above the terminal, at its place", there.file === "b.md" && there.line === 0 && there.ch === 8 && after.inNote && after.shown && here.file === "a.md" && here.line === 2, { there, after, here });
+  const cursor = () => page.eval(`(() => { const v = app.workspace.getMostRecentLeaf().view, c = v.editor.getCursor(); return { file: v.file.path, line: c.line, ch: c.ch }; })()`);
+  await clickText("b.md:1:9");
+  const there = await cursor(), after = await state();
+  await clickText("a.md:3");
+  const here = await cursor();
+  check("a click on a place opens the file above the terminal there, also after Korean", there.file === "b.md" && there.line === 0 && there.ch === 8 && after.inNote && after.shown && here.file === "a.md" && here.line === 2, { there, after, here });
 
   await focusTerminal();
   await enter("exit 7");
@@ -261,9 +284,221 @@ const files = async () => {
   check("Enter starts it again", !restarted.missing, restarted);
 };
 
+const FINDING = `(() => {
+  const el = document.querySelector(".inside-tab-terminal-find"), field = el.querySelector("input"), { terminal, finder } = ${PANE}.session;
+  const active = terminal.buffer.active, place = finder?.found[finder.at];
+  return { open: el.offsetHeight > 0, inField: document.activeElement === field, words: field.value, count: el.querySelector("span").textContent, rows: terminal.rows, columns: terminal.cols, marks: finder?.drawn.length ?? 0, at: place ? active.getLine(place.row).translateToString(true) : null, seen: !!place && place.row >= active.viewportY && place.row < active.viewportY + terminal.rows };
+})()`;
+const finding = () => page.eval(FINDING);
+
+const find = async () => {
+  await focusTerminal();
+  await enter(WINDOWS ? "cls; 1..500 | % { if ($_ % 100) { $_ } else { \"$_ Need'le 한글\" } }" : "clear; for i in $(seq 500); do case $i in *00) echo \"$i Need'le 한글\";; *) echo $i;; esac; done");
+  await shows(/\n500 Need'le/);
+  const before = await screen();
+  await press(page, ...FIND);
+  const open = await finding();
+  await typed("need'LE");
+  const newest = await finding();
+  await page.screenshot(join(work, "find.png"));
+  await press(page, "Enter");
+  const older = await finding();
+  await press(page, "Enter", ["Shift"]);
+  const newer = await finding();
+  check("the key opens the field to find words, and the terminal keeps its size", open.open && open.inField && open.rows === before.rows && open.columns === before.columns, { open, before });
+  check("small and capital letters are the same, from the newest to the older ones and back", newest.count === "5 / 5" && newest.at.startsWith("500") && older.count === "4 / 5" && older.at.startsWith("400") && older.seen && newer.at.startsWith("500") && newer.inField, { newest, older, newer });
+  await page.eval(`(() => { const field = document.querySelector(".inside-tab-terminal-find input"); field.select(); return true; })()`);
+  await typed("nowhere");
+  const none = await finding();
+  await page.eval(`(() => { document.querySelector(".inside-tab-terminal-find input").select(); return true; })()`);
+  await typed("한글");
+  const korean = await finding();
+  await page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(WINDOWS ? "echo '601 한글'\r" : "echo 601 한글\r")}); return true; })()`);
+  await sleep(1200);
+  const more = await finding();
+  check("Korean is found, what is nowhere is not, and new output counts while one stays where one is", none.count === "0 / 0" && none.marks === 0 && korean.count === "5 / 5" && more.count === "5 / 7" && more.at.startsWith("500"), { none, korean, more });
+  await press(page, "Escape");
+  const closed = await finding(), back = await state();
+  await enter("echo ty'ped'");
+  const free = await shows(/\ntyped/);
+  check("Esc closes it, takes the marks away and goes back to the terminal", !closed.open && closed.marks === 0 && back.inTerminal && !free.missing, { closed, back });
+
+  // Two terminals, one field
+  await press(page, "t", ["Ctrl", "Shift"]);
+  await shows(PROMPT);
+  await press(page, ...FIND);
+  const other = await finding();
+  await press(page, ...PREVIOUS);
+  await press(page, ...FIND);
+  const first = await finding();
+  await press(page, "w", ["Ctrl"]);
+  const left = await state(), last = await finding();
+  await press(page, "F12", ["Alt"]);
+  const hidden = await state();
+  await press(page, "F12", ["Alt"]);
+  check("it finds in the terminal that is seen, and goes with it", other.count === "0 / 0" && Number(first.count.split(" / ")[1]) >= 7 && left.names.length === 1 && left.inTerminal && last.count === "0 / 0" && !hidden.shown && hidden.inNote, { other, first, left, last, hidden });
+  await press(page, ...FIND);
+  await press(page, "Escape");
+};
+
+const links = async () => {
+  await page.eval(`(() => { window.__opened = []; window.open = (url) => { window.__opened.push(url); return null; }; return true; })()`);
+  const opened = () => page.eval(`window.__opened.splice(0)`);
+  const title = () => page.eval(`${PANE}.session.el.title`);
+  await enter(`${CLEAR}; echo '(http://localhost:1/a.md:3) https://b.c/wiki/한글.'`);
+  await shows(/\n\(http/);
+  await clickText("http://localhost:1/a.md:3) h");
+  const plain = await opened(), stayed = await state();
+  const { from: there } = await placeOf("http://localhost:1/a.md:3) h");
+  await mouse("mouseMoved", { x: there.x + 40, y: there.y + 40 }, 0, "");
+  await mouse("mouseMoved", there, 0, "");
+  const hint = await title();
+  await clickText("http://localhost:1/a.md:3) h", HELD, "right");
+  const right = await opened();
+  await clickText("http://localhost:1/a.md:3) h", HELD);
+  await clickText("https://b.c/wiki/한글.", HELD);
+  const both = await opened();
+  check("an address opens with Cmd or Ctrl and a click only, and says so", plain.length === 0 && right.length === 0 && stayed.inTerminal && hint.includes("http://localhost:1/a.md:3\n") && JSON.stringify(both) === JSON.stringify(["http://localhost:1/a.md:3", "https://b.c/wiki/한글"]), { both, plain, right, stayed, hint });
+  const at = await placeOf("https://b.c");
+  await mouse("mouseMoved", at.from, 0, "");
+  await mouse("mousePressed", at.from);
+  await mouse("mouseMoved", at.to);
+  await mouse("mouseReleased", at.to);
+  await sleep(300);
+  const selected = await page.eval(`${PANE}.session.selected()`);
+  check("text can be selected in a link", selected.startsWith("https://b") && (await opened()).length === 0, selected);
+
+  // Over several rows, and named by a program
+  const { columns } = await screen();
+  const long = `http://a.b/${"x".repeat(columns * 2)}/end`;
+  await enter(`${CLEAR}; echo '${long}'`);
+  await shows(/\/end/);
+  await sleep(300);
+  await clickText("/end", HELD);
+  const whole = await opened();
+  check("an address that goes on over rows opens as a whole", whole.length === 1 && whole[0] === long, whole);
+  await enter(WINDOWS ? `cls; $e=[char]27; "$e]8;;https://real.example/x$e\\na'med$e]8;;$e\\ $e]8;;file:///etc/passwd$e\\lo'cal$e]8;;$e\\"` : `clear; printf '\\033]8;;https://real.example/x\\033\\\\na''med\\033]8;;\\033\\\\ \\033]8;;file:///etc/passwd\\033\\\\lo''cal\\033]8;;\\033\\\\\\n'`);
+  await shows(/\nna'?med/);
+  await clickText(WINDOWS ? "na'med lo" : "named lo");
+  const unheld = await opened(), told = await title();
+  await clickText(WINDOWS ? "na'med lo" : "named lo", HELD);
+  await clickText(WINDOWS ? "lo'cal" : "local", HELD);
+  const named = await opened();
+  check("a link that a program names says where it goes, and only those of the web open", unheld.length === 0 && told.startsWith("https://real.example/x") && JSON.stringify(named) === '["https://real.example/x"]', { unheld, told, named });
+};
+
+const chosen = async () => {
+  const note = (text, from, to = from) => page.eval(`(async () => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setValue(${JSON.stringify(text)}); editor.setSelection(${JSON.stringify(from)}, ${JSON.stringify(to)}); editor.focus(); return true; })()`);
+  await open("a.md");
+  await focusTerminal();
+  await enter(CLEAR);
+  await note("nothing\n  echo li'ne'\n\n", { line: 1, ch: 4 });
+  await press(page, "F9", ["Shift"]);
+  const line = await shows(/\nline/), stays = await state();
+  check("Shift+F9 runs the line that the cursor is in, and one stays in the note", !line.missing && stays.inNote, { line, stays });
+  await note("a echo on'e'\necho tw'o'\n\techo thr'ee'\nb", { line: 0, ch: 2 }, { line: 2, ch: 14 });
+  await press(page, "F9", ["Shift"]);
+  const lines = await shows(/\none[^]*\ntwo[^]*\nthree/);
+  check("or all the lines that are selected", !lines.missing && !/nothing|\nb/.test(lines.text), lines);
+  await note("\n\n", { line: 1, ch: 0 });
+  await press(page, "F9", ["Shift"]);
+  const notice = await page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+  check("an empty line runs nothing, and says so", notice?.startsWith("Nothing to run"), notice);
+  if (!WINDOWS) {
+    await focusTerminal();
+    await enter("clear; printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'; echo \"<$x>\"");
+    await sleep(500);
+    await note("dd", { line: 0, ch: 0 });
+    await press(page, "F9", ["Shift"]);
+    const refused = await page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+    await focusTerminal();
+    await press(page, "Enter");
+    const untouched = await shows(/^<.*>/m);
+    check("a program that has the whole screen gets no keys of it", refused?.startsWith("A program has the whole screen") && /^<>/m.test(untouched.text), { refused, untouched });
+  }
+
+  // From a tab whose terminal is hidden, or has none
+  await press(page, "F12", ["Alt"]);
+  await note("echo sh'own'", { line: 0, ch: 0 });
+  await press(page, "F9", ["Shift"]);
+  const again = await shows(/\nshown/), seen = await state();
+  await open("b.md", true);
+  await note("echo ne'w'", { line: 0, ch: 0 });
+  await press(page, "F9", ["Shift"]);
+  const fresh = await shows(/\nnew/), made = await state();
+  check("a terminal that is hidden is shown for it, and one is made where there is none", !again.missing && seen.shown && seen.inNote && !fresh.missing && made.panes === 2 && made.inNote, { again, seen, fresh, made });
+  await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); return true; })()`);
+  await sleep(500);
+
+  // A note that is read
+  await note("echo re'ad'", { line: 0, ch: 0 });
+  await page.eval(`(async () => { const { view } = app.workspace.getMostRecentLeaf(); await view.save(); await view.setState({ ...view.getState(), mode: "preview" }, {}); let p; while (!(p = view.containerEl.querySelector(".markdown-preview-view p"))) await new Promise((r) => setTimeout(r, 50)); getSelection().selectAllChildren(p); return p.textContent; })()`);
+  await press(page, "F9", ["Shift"]);
+  const read = await shows(/\nread/);
+  check("the selected text of a note that is read runs, too", !read.missing, read);
+  await page.eval(`(async () => { const { view } = app.workspace.getMostRecentLeaf(); await view.setState({ ...view.getState(), mode: "source" }, {}); return true; })()`);
+};
+
+const drops = async () => {
+  const names = ["it's $(x) 한글.txt", "plain.txt", ...WINDOWS ? [] : ['a"b`c\\d;&.txt']];
+  for (const name of names) write(`in here/${name}`, "x\n");
+  const paths = names.map((name) => join(t.vault, "in here", name));
+  await focusTerminal();
+  await enter(`${CLEAR}; node -e "console.log(JSON.stringify(process.argv.slice(1)))" x`);
+  await shows(/\n\["x"\]/);
+  await typed(`${CLEAR}; node -e "console.log(JSON.stringify(process.argv.slice(1).map((p) => p.split(/[/]|.in here./).pop())))" `);
+  await page.eval(`(() => { app.workspace.getMostRecentLeaf().view.editor.focus(); return true; })()`);
+  const at = await page.eval(`(() => { const r = ${PANE}.session.el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const drag = async (files, types = ["dragEnter", "dragOver", "drop"]) => {
+    for (const type of types) await page.send("Input.dispatchDragEvent", { type, ...at, data: { items: [], files, dragOperationsMask: 1 } });
+    await sleep(500);
+  };
+  await drag(paths, ["dragEnter", "dragOver"]);
+  const over = await page.eval(`document.querySelector(".is-dropped-on") !== null`);
+  await drag(paths, ["drop"]);
+  const inside = await state(), marked = await page.eval(`document.querySelector(".is-dropped-on") !== null`);
+  await press(page, "Enter");
+  const got = await shows(/\n\[".*\]/);
+  check("files that are dropped are written as words of the shell, whatever is in their names", got.text?.replace(/\n/g, "").includes(JSON.stringify(names)), got);
+  check("the terminal shows that it takes them, and has the focus then", over && !marked && inside.inTerminal, { over, marked, inside });
+
+  // From the list of files of Obsidian
+  await enter(CLEAR);
+  await page.eval(`(async () => { const files = app.internalPlugins.getPluginById("file-explorer"); if (!files.enabled) await files.enable(); app.workspace.leftSplit.expand(); app.workspace.setActiveLeaf(app.workspace.getLeavesOfType("markdown")[0]); await new Promise((r) => setTimeout(r, 1000)); return true; })()`);
+  const from = await page.eval(`(() => { const r = document.querySelector('.nav-folder-title[data-path="in here"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const to = await page.eval(`(() => { const r = ${PANE}.session.el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await mouse("mousePressed", from);
+  for (const part of [0.1, 0.4, 0.8, 1, 1]) {
+    await mouse("mouseMoved", { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part });
+    await sleep(150);
+  }
+  await mouse("mouseReleased", to);
+  await sleep(500);
+  const folder = await screen(), kept = await state();
+  check("so is a folder from the list of Obsidian, and nothing is moved", folder.text.replace(/\n/g, "").includes(join(t.vault, "in here")) && kept.tabs === 1 && kept.inTerminal && bytesOf("in here/plain.txt").length > 0, { folder, kept });
+  await press(page, "c", ["Ctrl"]);
+
+  // A paste that tries to end itself, and to press Enter
+  await page.eval(`(() => { const data = new DataTransfer(); data.setData("text/plain", "echo pas'ted'\\x1b[201~\\x03"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); return true; })()`);
+  await sleep(300);
+  await press(page, "Enter");
+  const pasted = await shows(/\npasted\S*/);
+  check("a paste has no signs that control the terminal", /\npasted\[201/.test(pasted.text), pasted);
+};
+
+const widths = async () => {
+  const samples = { "한": 2, "😀": 2, "✅": 2, "⚠️": 2, "👨‍👩‍👧": 2, "👍🏽": 2, "🇰🇷": 2, "é": 1, "→": 1 };
+  await focusTerminal();
+  await enter(`${CLEAR}; node -e "for (const s of process.argv.slice(1)) console.log(s + '|')" ${Object.keys(samples).join(" ")}`);
+  await sleep(1500);
+  const is = await page.eval(`(() => { const b = ${PANE}.session.terminal.buffer.active, out = []; for (let y = 0; y < b.length; y++) { const line = b.getLine(y); for (let x = 0; x < 6; x++) if (line.getCell(x)?.getChars() === "|") out.push(x); } return out; })()`);
+  await page.screenshot(join(work, "widths.png"));
+  check("a character has as many cells as the programs that draw around it give it", JSON.stringify(is) === JSON.stringify(Object.values(samples)), is);
+};
+
 const look = async () => {
   const rows = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const box = document.querySelector(".modal.mod-settings .vertical-tab-content"); const out = [...box.querySelectorAll(".setting-item:not(.setting-item-heading)")].map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector("input, select, textarea")?.value]); app.setting.close(); return out; })()`);
-  check("the settings show what is set", rows.length === 13 && rows[0][1] === "Alt+F12" && rows.every(([, value]) => value !== undefined), rows);
+  check("the settings show what is set", rows.length === 15 && rows[0][1] === "Alt+F12" && rows.every(([, value]) => value !== undefined), rows);
   await focusTerminal();
   await settings({ fontSize: 20, toggleKeys: "F9" });
   const larger = await screen();
@@ -280,7 +515,8 @@ const look = async () => {
   await page.eval(`(() => { document.body.style.removeProperty("--font-monospace"); app.workspace.trigger("css-change"); return true; })()`);
   for (const theme of ["obsidian", "moonstone"]) {
     const wanted = await page.eval(`(async () => { app.changeTheme("${theme}"); await new Promise((r) => setTimeout(r, 600)); return getComputedStyle(document.body).backgroundColor; })()`);
-    check(`the terminal takes over the theme ${theme} at once`, (await screen()).background === wanted, { wanted, is: await screen() });
+    const { background } = await screen(), rgb = `rgb(${[1, 3, 5].map((at) => parseInt(background.slice(at, at + 2), 16)).join(", ")})`;
+    check(`the terminal takes over the theme ${theme} at once`, rgb === wanted, { wanted, background });
     await page.screenshot(join(work, `${theme}.png`));
   }
 
@@ -297,7 +533,7 @@ const look = async () => {
   const pids = await page.eval(`${PANES}.sessions().map((s) => s.shell.process.pid)`);
   await page.eval(`(async () => { await app.plugins.disablePlugin("${ID}"); return true; })()`);
   await sleep(WINDOWS ? 2500 : 1000);
-  const alive = running(pids);
+  const alive = stillRun(pids);
   check("turned off, the plugin leaves no shell and nothing in the tabs", pids.length > 0 && alive.length === 0 && await page.eval(`document.querySelector(".inside-tab-terminal") === null`), { pids, alive });
 };
 
@@ -308,9 +544,8 @@ try {
   const on = await ready(page);
   check("the plugin runs", on.includes(ID), on);
   await shell();
-  await several();
-  await files();
-  await look();
+  const parts = { several, files, find, links, chosen, drops, widths, look };
+  for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
   const errors = await page.eval(`window.__errors`);
   check("no error on the page", errors.length === 0, errors);
 } catch (error) {

@@ -11,3 +11,9 @@ test('places that programs print', () => {
 	assert.deepEqual(of('./한글.py:2'), [['./한글.py', 2, 1]]);
 	assert.deepEqual(of('no place here'), []);
 });
+
+test('a long text without a space is no work', () => {
+	const start = performance.now();
+	for (const part of ['a', 'a.', 'a/', '한', '1:', '-']) placesIn(part.repeat(4000));
+	assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+});

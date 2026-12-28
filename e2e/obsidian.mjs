@@ -28,6 +28,14 @@ export function testVault(work, label) {
   };
 }
 
+// Those of the processes that still run, and on Windows also what they started: a shell there is the child of one that
+// hands on what it shows
+export function stillRun(pids) {
+  if (process.platform !== "win32") return pids.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  const all = execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name)\" }"], { encoding: "utf8" });
+  return all.trim().split(/\r?\n/).filter((line) => line.split(" ").slice(0, 2).some((pid) => pids.includes(Number(pid))));
+}
+
 // Puts the plugin into the vault, opens the vault in Obsidian, and returns the app and a way to stop it
 export function openObsidian(t, { work, pluginDir, obsidian, port }) {
   t.write(".obsidian/community-plugins.json", JSON.stringify([ID]));
@@ -41,9 +49,10 @@ export function openObsidian(t, { work, pluginDir, obsidian, port }) {
   const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run"], { stdio: "ignore", detached: true });
   return {
     connect: () => connect(port),
-    // Keeps the window of the test out of the way, clear as glass: a minimized one is not drawn, and gives no screenshot
+    // Keeps the window of the test out of the way, clear as glass: a minimized one is not drawn, and gives no screenshot.
+    // Linux has no such windows, and there it would not be drawn either
     hide: (page) =>
-      page.eval(`(async () => {
+      process.platform !== "linux" && page.eval(`(async () => {
         while (!require("electron").remote) await new Promise((r) => setTimeout(r, 20));
         const win = require("electron").remote.getCurrentWindow();
         win.setOpacity(0);
@@ -53,7 +62,7 @@ export function openObsidian(t, { work, pluginDir, obsidian, port }) {
       })()`),
     stop() {
       try {
-        if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/F"], { stdio: "ignore" });
         else process.kill(-child.pid, "SIGKILL");
       } catch {}
     },

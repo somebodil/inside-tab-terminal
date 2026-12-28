@@ -1,5 +1,6 @@
 import { setIcon } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
+import { FindBar } from './find-bar';
 import type { Session } from './session';
 
 // The part of its tab that a pane may take, in percent.
@@ -27,6 +28,7 @@ export class Pane {
 	readonly el = createDiv({ cls: 'inside-tab-terminal' });
 	// Whether one was last in it, and not in the note above.
 	hadFocus = true;
+	readonly find = new FindBar();
 	private readonly closing = new AbortController();
 	private readonly host: PaneHost;
 	private readonly tabs: Tab[] = [];
@@ -41,7 +43,9 @@ export class Pane {
 		this.host = host;
 		this.setHeight(height);
 		this.addGrip();
-		this.strip = this.el.createDiv({ cls: 'inside-tab-terminal-tabs' });
+		const bar = this.el.createDiv({ cls: 'inside-tab-terminal-bar' });
+		this.strip = bar.createDiv({ cls: 'inside-tab-terminal-tabs' });
+		bar.append(this.find.el);
 		// The focus stays where it is, until a tab gives it to its terminal.
 		this.strip.addEventListener('mousedown', (evt) => evt.preventDefault());
 		this.plus = this.strip.createDiv({ cls: 'clickable-icon', attr: { 'aria-label': 'New terminal' } });
@@ -58,6 +62,11 @@ export class Pane {
 	/** Tells when the pane is closed, for what listens outside of it. */
 	get closed(): AbortSignal {
 		return this.closing.signal;
+	}
+
+	/** Whether one is in it, be it in a terminal or in the field to find words. */
+	hasFocus(): boolean {
+		return this.el.contains(this.el.ownerDocument.activeElement);
 	}
 
 	/** The terminal that is seen. */
@@ -112,6 +121,7 @@ export class Pane {
 		this.current?.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 		// It may have been hidden while the pane got another size.
 		session.fit();
+		this.find.use(session);
 	}
 
 	/** Goes to the next terminal or the one before, round and round; false when there is only one. */

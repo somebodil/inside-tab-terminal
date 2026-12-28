@@ -1,7 +1,10 @@
 // The terminals of the plugin: a tab of Obsidian has its own, one or more, and
 // they go with it.
-import { Component, FileSystemAdapter, FileView, MarkdownView, Scope, TFile, normalizePath } from 'obsidian';
+import { Component, FileSystemAdapter, FileView, MarkdownView, Notice, Scope, TFile, normalizePath } from 'obsidian';
 import type { App, WorkspaceLeaf } from 'obsidian';
+import { EditorView } from '@codemirror/view';
+import { chosenIn, editorIn } from './chosen';
+import { bringsFiles, pathsOf } from './dropped';
 import { isOneOf } from './keys';
 import { Pane } from './pane';
 import type { PaneHost } from './pane';
@@ -92,6 +95,12 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (leaf) await this.show(leaf, true);
 	}
 
+	/** Goes to the field to find words in the terminals of the tab, when they are seen. */
+	find(): void {
+		const leaf = this.app.workspace.getMostRecentLeaf(), pane = leaf && this.panes.get(leaf);
+		if (pane?.shown && pane.session) pane.find.open(pane.session);
+	}
+
 	more(pane: Pane): void {
 		void this.show(pane.leaf, true);
 	}
@@ -105,8 +114,29 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const path = this.system(`${this.base}/${file.path}`);
 		const line = runLine(this.host.settings.runCommands, file.extension || file.name, shellWord(path, this.command));
 		if (line === null) return false;
-		(await this.show(leaf)).run(line);
+		await this.run(await this.show(leaf), line);
 		return true;
+	}
+
+	/** Runs what is selected in a tab, or the line that the cursor is in, in its terminal; one stays where one is. */
+	async runChosen(leaf: WorkspaceLeaf): Promise<void> {
+		const text = chosenIn(leaf.view).replace(/^\s*\n|\s+$/g, '');
+		if (!text) {
+			new Notice('Nothing to run: select text, or put the cursor in a line that has some.');
+			return;
+		}
+		const shown = this.panes.get(leaf)?.shown;
+		const session = await this.show(leaf, false, false);
+		// A terminal that opens takes the lower part of the note.
+		const editor = shown ? null : editorIn(leaf.view);
+		editor?.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main) });
+		await this.run(session, text);
+	}
+
+	private async run(session: Session, text: string): Promise<void> {
+		if (!await session.run(text)) new Notice('A program has the whole screen of the terminal, so nothing was run.');
+		// There, Enter is for the one who sees it.
+		else if (session.fullScreen()) session.focus();
 	}
 
 	/** Takes over changed settings. */
@@ -117,7 +147,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	done(session: Session): void {
 		const pane = this.of(session);
 		if (!pane) return;
-		const focused = session.hasFocus();
+		const focused = pane.session === session && pane.hasFocus();
 		if (pane.sessions.length > 1) {
 			pane.remove(session);
 			if (focused) pane.session?.focus();
@@ -141,6 +171,25 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		return null;
 	}
 
+	takes(evt: DragEvent): boolean {
+		return bringsFiles(this.app, evt);
+	}
+
+	/** Writes the paths of files that are dropped on a terminal into it, each as one word. */
+	dropped(session: Session, evt: DragEvent): void {
+		const { inside, outside } = pathsOf(this.app, evt);
+		const paths = [...inside.map((path) => this.system(`${this.base}/${path}`)), ...outside];
+		// A sign that controls a terminal would be a key that is pressed.
+		if (paths.length === 0 || paths.some((path) => /\p{Cc}/u.test(path))) {
+			new Notice(paths.length === 0 ? 'What was dropped is no file of this computer.' : 'The name of a file that was dropped has a sign that a terminal cannot take.');
+			return;
+		}
+		session.paste(`${paths.map((path) => shellWord(path, this.command)).join(' ')} `);
+		const pane = this.of(session);
+		if (pane) this.app.workspace.setActiveLeaf(pane.leaf, { focus: false });
+		session.focus();
+	}
+
 	/** Opens a file above the terminal that named it, at a line and a column from 0. */
 	private async open(session: Session, file: TFile, line: number, column: number): Promise<void> {
 		const pane = this.of(session);
@@ -152,8 +201,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		this.focusNote(pane.leaf);
 	}
 
-	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen. */
-	private async show(leaf: WorkspaceLeaf, more = false): Promise<Session> {
+	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen, or stays. */
+	private async show(leaf: WorkspaceLeaf, more = false, goes = true): Promise<Session> {
 		await leaf.loadIfDeferred();
 		const pane = this.panes.get(leaf) ?? this.make(leaf);
 		pane.show(true);
@@ -161,7 +210,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const session = pane.session!;
 		await session.open();
 		session.fit();
-		session.focus();
+		if (goes) session.focus();
+		else if (!pane.hasFocus()) pane.hadFocus = false;
 		return session;
 	}
 
@@ -188,9 +238,13 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private pressed(evt: KeyboardEvent): boolean | undefined {
 		const pane = this.focused();
 		if (!pane?.session) return undefined;
-		const { newKeys, closeKeys, nextKeys, previousKeys, toggleKeys } = this.host.settings;
+		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, toggleKeys } = this.host.settings;
 		if (isOneOf(evt, newKeys)) {
 			if (!evt.repeat) this.more(pane);
+			return false;
+		}
+		if (isOneOf(evt, findKeys)) {
+			pane.find.open(pane.session);
 			return false;
 		}
 		// In vim, Ctrl+W goes from window to window.
@@ -229,7 +283,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	private focused(): Pane | undefined {
-		return [...this.panes.values()].find(({ session }) => session?.hasFocus());
+		return [...this.panes.values()].find((pane) => pane.hasFocus());
 	}
 
 	private of(session: Session): Pane | undefined {
@@ -249,7 +303,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private close(pane: Pane): void {
 		this.panes.delete(pane.leaf);
 		// What is taken out of the page does not always tell that it lost the focus.
-		if (pane.session?.hasFocus()) this.app.keymap.popScope(this.scope);
+		if (pane.hasFocus()) this.app.keymap.popScope(this.scope);
 		pane.close();
 	}
 

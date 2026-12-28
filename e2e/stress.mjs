@@ -1,0 +1,220 @@
+// The terminal under a heavy load, inside the desktop app of Obsidian: long and endless output, long lines, large pastes,
+// many terminals, and what is left of them.
+// usage: node e2e/stress.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. speed,finding]
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ID, openObsidian, ready, sleep, stillRun, testVault } from "./obsidian.mjs";
+
+const [work, pluginDir, obsidian, label, port, chosen] = process.argv.slice(2);
+const t = testVault(work, label);
+const { write, check, log, failures } = t;
+const WINDOWS = process.platform === "win32";
+const CLEAR = WINDOWS ? "cls" : "clear";
+write("a.md", "one\n");
+write("b.md", "two\n");
+write("lines.mjs", `import { writeSync } from "node:fs";
+const [, , count, from = 0] = process.argv;
+let s = "";
+for (let i = 0; i < count; i++) {
+  s += (+from + i) + " \\x1b[32mok\\x1b[0m the quick 한글 brown fox 😀 http://localhost:" + (1000 + i % 9000) + "/a?b=" + i + " a.md:" + (1 + i % 3) + (i % 1000 ? "" : " NEEDLE") + "\\n";
+  if (s.length > 60000) { process.stdout.write(s); s = ""; }
+}
+process.stdout.write(s + "DONE" + count + "\\n");
+`);
+write("endless.mjs", `let i = 0; const go = () => { let s = ""; for (let k = 0; k < 200; k++) s += i++ + " endless http://a.b/" + i + " 한글\\n"; process.stdout.write(s, () => setTimeout(go, 1)); }; go();\n`);
+write("long.mjs", `process.stdout.write("var a=1,b=function(c){return c+a};".repeat(30000) + "\\nDONElong\\n");\n`);
+const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) });
+const PANES = `app.plugins.plugins["${ID}"].panes`, PANE = `${PANES}.panes.get(app.workspace.getMostRecentLeaf())`;
+
+let page, killed;
+const type = (text) => page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(text)}); return true; })()`);
+const until = async (what, seconds = 60) => {
+  const start = Date.now();
+  while (Date.now() - start < seconds * 1000) {
+    if (await page.eval(what)) return Date.now() - start;
+    await sleep(30);
+  }
+  return null;
+};
+const LAST = `(() => { const b = ${PANE}?.session?.terminal?.buffer.active; if (!b) return ""; let s = "\\n"; for (let y = Math.max(0, b.length - 60); y < b.length; y++) s += b.getLine(y).translateToString(true) + "\\n"; return s; })()`;
+const shows = (text, seconds) => until(`${LAST}.includes(${JSON.stringify(`\n${text}`)})`, seconds);
+// The longest time in which the page did nothing else, in milliseconds, while something is done
+const longest = async (what) => {
+  await page.eval(`(() => { let last = performance.now(); window.__longest = 0; clearInterval(window.__watch); window.__watch = setInterval(() => { const now = performance.now(); window.__longest = Math.max(window.__longest, now - last); last = now; }, 4); return true; })()`);
+  await what();
+  await sleep(50);
+  return Math.round(await page.eval(`window.__longest`));
+};
+const find = (words) => page.eval(`(async () => { const p = ${PANE}; if (p.find.el.hasClass("is-hidden")) p.find.open(p.session); const field = p.find.el.querySelector("input"); field.value = ${JSON.stringify(words)}; const start = performance.now(); field.dispatchEvent(new Event("input")); return { took: Math.round(performance.now() - start), count: p.find.el.querySelector("span").textContent }; })()`);
+const key = (name, shiftKey = false) => page.eval(`(() => { ${PANE}.find.el.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", shiftKey: ${shiftKey}, bubbles: true, cancelable: true })); return ${PANE}.find.el.querySelector("span").textContent; })()`);
+const memory = async () => {
+  for (let i = 0; i < 3; i++) await page.send("HeapProfiler.collectGarbage", {});
+  return Math.round((await page.send("Runtime.getHeapUsage", {})).usedSize / 1e5) / 10;
+};
+const speed = async () => {
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const start = Date.now();
+    await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
+    await until(`${LAST}.trim().length > 1`);
+    times.push(Date.now() - start);
+  }
+  for (let i = 0; i < 4; i++) await page.eval(`(() => { const p = ${PANE}; p.host.done(p.session); return true; })()`);
+  await type(`${CLEAR}; node lines.mjs 1000\r`);
+  await shows("DONE1000");
+  const runs = [];
+  for (let i = 0; i < 3; i++) {
+    const start = Date.now();
+    await type(`${CLEAR}; node lines.mjs 200000 ${i}\r`);
+    await sleep(300);
+    await shows("DONE200000");
+    runs.push(Date.now() - start);
+  }
+  log(`a terminal opens in ${times.sort((a, b) => a - b)[2]} ms; 200000 lines take ${runs.sort((a, b) => a - b)[1]} ms`);
+};
+
+const finding = async () => {
+  await type(`${CLEAR}; node lines.mjs 300000\r`);
+  check("300000 lines arrive", await shows("DONE300000") !== null);
+  const needle = await find("needle"), common = await find("o"), none = await find("nowhere at all"), korean = await find("한글 brown fox 😀");
+  check("finding in all that is kept takes no time that one feels", [needle, common, none, korean].every(({ took }) => took < 250) && /^(\d+) \/ \1$/.test(needle.count) && Number(common.count.split(" / ")[1]) > 20000 && none.count === "0 / 0" && Number(korean.count.split(" / ")[1]) > 3000, { needle, common, none, korean });
+  log("found in", needle.took, common.took, none.took, korean.took, "ms;", common.count);
+  await find("needle");
+  const stood = await longest(async () => { for (let i = 0; i < 100; i++) await key("Enter", i % 3 === 0); });
+  check("and so does going from one to the next, a hundred times", stood < 250, stood);
+
+  await type(`${CLEAR}; node long.mjs\r`);
+  check("a line of a million characters arrives", await shows("DONElong") !== null);
+  const long = [await find("a"), await find("nowhere"), await find("return c+a};var a")];
+  check("and is no trouble to find in", long.every(({ took }) => took < 400) && long[1].count === "0 / 0" && Number(long[2].count.split(" / ")[1]) > 1000, long);
+  const links = await page.eval(`(() => { const { session } = ${PANE}, b = session.terminal.buffer.active, start = performance.now(); for (let y = b.length - 40; y < b.length - 10; y++) session.linksOn(y); return performance.now() - start; })()`);
+  check("nor to look for links in", links < 600, links);
+};
+
+const pouring = async () => {
+  await type(`${CLEAR}; node endless.mjs\r`);
+  await sleep(1000);
+  await find("endless");
+  const counts = [];
+  const stood = await longest(async () => {
+    for (let i = 0; i < 40; i++) {
+      counts.push(await key("Enter"));
+      await page.eval(`(() => { const { session } = ${PANE}, b = session.terminal.buffer.active; for (let y = 0; y < session.terminal.rows; y++) session.linksOn(b.viewportY + y + 1); return true; })()`);
+      await sleep(50);
+    }
+  });
+  const wrong = await page.eval(`(() => { const { finder, terminal } = ${PANE}.session, b = terminal.buffer.active; finder.read(); return finder.found.filter(({ row, from }) => !b.getLine(row)?.translateToString(true).startsWith("endless", from)).length; })()`);
+  const marks = await page.eval(`(() => { const { finder, terminal } = ${PANE}.session, b = terminal.buffer.active; return finder.drawn.filter((d) => !d.isDisposed && !b.getLine(d.marker.line)?.translateToString(true).startsWith("endless", d.options.x)).length; })()`);
+  check("while output pours in, one can find, go on, and look at links", stood < 400 && wrong === 0 && marks === 0, { stood, wrong, marks, counts: counts.slice(-3) });
+  log("while output pours in the page stood still for", stood, "ms at most");
+  await key("Escape");
+  await type("\x03");
+  await sleep(500);
+  await type("echo sto''pped\r");
+  check("Ctrl+C still stops it", await shows("stopped", 20) !== null);
+};
+
+const pastes = async () => {
+  // Lines of letters of all kinds, with nothing that the shell has to end
+  const text = Array.from({ length: 4000 }, (_, i) => `${i} 한글 é 😀 $HOME \`x\` "q" 'q' ${"z".repeat(i % 60)}`).join("\n") + "\n";
+  await type(WINDOWS ? `${CLEAR}; node -e "let s='';process.stdin.on('data',d=>s+=d);setTimeout(()=>{require('fs').writeFileSync('pasted.txt',s);console.log('DONEpaste');process.exit()},9000)"\r` : `${CLEAR}; cat > pasted.txt; echo DONE''paste\r`);
+  await sleep(1500);
+  await page.eval(`(() => { ${PANE}.session.paste(${JSON.stringify(text)}); return true; })()`);
+  if (!WINDOWS) {
+    await until(`${LAST}.includes("3999 ")`, 30);
+    await sleep(1000);
+    await type("\x04");
+  }
+  await shows("DONEpaste", 40);
+  const got = readFileSync(join(t.vault, "pasted.txt"), "utf8").replace(/\r\n?/g, "\n");
+  check("a paste of 4000 lines arrives whole", got === text, { got: got.length, sent: text.length, from: [...text].findIndex((_, i) => text[i] !== got[i]) });
+  const long = "x".repeat(20000);
+  if (!WINDOWS) {
+    await page.eval(`(async () => { await ${PANE}.session.run("clear; printf %s ${long} | wc -c"); return true; })()`);
+    check("a line of 20000 letters runs", await until(`/\\n\\s*20000\\b/.test(${LAST})`, 40) !== null);
+    // Into a shell that only starts
+    await page.eval(`(async () => { await ${PANES}.add(); await ${PANE}.session.run("clear; printf %s ${long.slice(0, 5000)} | wc -c\\necho sec''ond"); return true; })()`);
+    check("also in a shell that has just started", await until(`/\\n\\s*5000\\b[^]*\\nsecond/.test(${LAST})`, 40) !== null, await page.eval(LAST));
+  }
+};
+
+const many = async () => {
+  const before = await memory();
+  const pids = [];
+  for (let i = 0; i < 12; i++) {
+    await page.eval(`(async () => { for (let i = 0; i < 4; i++) await ${PANES}.add(); const p = ${PANE}; p.find.open(p.session); return true; })()`);
+    pids.push(...await page.eval(`${PANE}.sessions.map((s) => s.shell?.process.pid).filter(Boolean)`));
+    await page.eval(`(() => { const p = ${PANE}; while (p.sessions.length > 1) p.host.done(p.session); return true; })()`);
+  }
+  await page.eval(`(async () => { for (let i = 0; i < 101; i++) await ${PANES}.toggle(); return true; })()`);
+  await page.eval(`(async () => { if (!${PANE}.shown || !${PANE}.hasFocus()) await ${PANES}.toggle(); return true; })()`);
+  const kept = await page.eval(`${PANES}.sessions().map((s) => s.shell?.process.pid)`);
+  const closed = [...new Set(pids)].filter((pid) => !kept.includes(pid)), start = Date.now();
+  // Windows takes its time to end that many
+  while (stillRun(closed).length > 0 && Date.now() - start < (WINDOWS ? 30000 : 2000)) await sleep(100);
+  log("the last of them ended after", Date.now() - start, "ms");
+  const stay = stillRun(closed), after = await memory();
+  check("48 terminals that were opened and closed leave no process", new Set(pids).size >= 48 && stay.length === 0, { pids: pids.length, stay });
+  check("and little memory", after - before < 15, { before, after });
+  log(`memory ${before} MB, then ${after} MB`);
+  await type(`${CLEAR}; echo sti''ll\r`);
+  check("the one that was shown and hidden a hundred times still works", await shows("still", 10) !== null, await page.eval(`({ shown: ${PANE}?.shown, sessions: ${PANE}?.sessions.length, focus: ${PANE}?.hasFocus(), last: ${LAST} })`));
+};
+
+const moved = async () => {
+  // When its size changes, the console of Windows may drop a line
+  const all = ({ count }) => (WINDOWS ? [99, 100] : [100]).some((many) => count.endsWith(`/ ${many}`));
+  await type(`${CLEAR}; node lines.mjs 100\r`);
+  await shows("DONE100");
+  const shell = await page.eval(`${PANE}.session.shell.process.pid`);
+  await page.eval(`(async () => { const leaf = app.workspace.getMostRecentLeaf(); const other = app.workspace.createLeafBySplit(leaf, "vertical"); await other.openFile(app.vault.getAbstractFileByPath("b.md")); other.parent.insertChild(0, leaf); app.workspace.setActiveLeaf(leaf, { focus: true }); await new Promise((r) => setTimeout(r, 600)); return true; })()`);
+  const there = await find("quick");
+  check("a tab that is moved to another part of the window keeps its shell, and one can find in it", all(there) && await page.eval(`${PANE}.session.shell.process.pid`) === shell, { ...there, first: await page.eval(`Array.from({ length: 6 }, (_, y) => ${PANE}.session.terminal.buffer.active.getLine(y)?.translateToString(true))`) });
+  await key("Escape");
+  await page.eval(`(async () => { app.workspace.moveLeafToPopout(app.workspace.getMostRecentLeaf()); await new Promise((r) => setTimeout(r, 2500)); return true; })()`);
+  const pane = `[...${PANES}.panes.values()].find((p) => p.el.ownerDocument !== document)`;
+  const away = await page.eval(`(async () => {
+    const p = ${pane};
+    if (!p) return null;
+    require("electron").remote.BrowserWindow.getAllWindows().forEach((w) => w.setOpacity(0));
+    p.find.open(p.session);
+    const field = p.find.el.querySelector("input");
+    field.value = "quick";
+    field.dispatchEvent(new Event("input"));
+    await new Promise((r) => setTimeout(r, 500));
+    const { terminal } = p.session, { width } = terminal._core._renderService.dimensions.css.cell;
+    return { count: p.find.el.querySelector("span").textContent, pid: p.session.shell.process.pid, marks: p.session.finder.drawn.length, links: p.session.linksOn(p.session.terminal.buffer.active.viewportY + 2).length, fits: terminal.cols * width <= p.session.el.clientWidth };
+  })()`);
+  check("and so does one that is moved into a window of its own", away?.pid === shell && all(away) && away.marks > 0 && away.links > 0 && away.fits, away);
+};
+
+try {
+  page = await app.connect();
+  await app.hide(page);
+  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await ready(page);
+  await page.eval(`(async () => { await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); return true; })()`);
+  await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
+  await until(`${LAST}.trim().length > 1`);
+  const parts = { speed, finding, pouring, pastes, many, moved };
+  for (const name of chosen?.split(",") ?? Object.keys(parts)) await parts[name]();
+  const shells = await page.eval(`${PANES}.sessions().map((s) => s.shell?.process.pid).filter(Boolean)`);
+  // One that is still busy, too
+  await type("sleep 600\r");
+  await sleep(300);
+  killed = async () => {
+    await sleep(WINDOWS ? 4000 : 1500);
+    check("an Obsidian that is killed leaves no shell", shells.length > 0 && stillRun(shells).length === 0, stillRun(shells));
+  };
+  const errors = await page.eval(`window.__errors`);
+  check("no error on the page", errors.length === 0, errors);
+} catch (error) {
+  failures.push(String(error));
+  log("FAIL", error);
+} finally {
+  page?.close();
+  app.stop();
+}
+await killed?.();
+log(failures.length === 0 ? "ALL OK" : `${failures.length} FAILED`);
+process.exit(failures.length === 0 ? 0 : 1);

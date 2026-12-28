@@ -21,8 +21,11 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 			name: 'Run the file in the terminal',
 			checkCallback: (asking) => asking ? this.fileView() !== null : this.runFile(),
 		});
+		this.addCommand({ id: 'run-text', name: 'Run the selected text or the line in the terminal', callback: () => this.runText() });
+		this.addCommand({ id: 'find', name: 'Find in the terminal', callback: () => this.panes.find() });
 		const keys = this.app.scope.register(null, null, (evt) => {
 			if (isOneOf(evt, this.settings.toggleKeys)) void this.panes.toggle();
+			else if (isOneOf(evt, this.settings.runTextKeys)) this.runText();
 			else if (!isOneOf(evt, this.settings.runKeys) || !this.runFile()) return undefined;
 			return false;
 		});
@@ -56,6 +59,12 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 		const view = this.fileView();
 		if (view) void this.run(view);
 		return view !== null;
+	}
+
+	/** Runs what is selected in the tab that one works in, or the line that the cursor is in. */
+	private runText(): void {
+		const leaf = this.app.workspace.getMostRecentLeaf();
+		if (leaf) void this.panes.runChosen(leaf);
 	}
 
 	private async run(view: FileView): Promise<void> {

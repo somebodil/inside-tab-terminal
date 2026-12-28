@@ -1,8 +1,31 @@
+import { readFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import esbuild from "esbuild";
 
 // `node esbuild.config.mjs production` builds once. Without the argument it rebuilds on every change.
 const production = process.argv[2] === "production";
+
+// Two defects of @xterm/xterm 6.0.0 are mended in the build. A build with another version, in which they read
+// otherwise, fails here.
+const MENDED = [
+  // The width of a letter was taken in whole pixels: far to the right, text stood a few pixels beside its cell.
+  ["i.offsetWidth/32}", "i.getBoundingClientRect().width/32}"],
+  // Inverse text was made readable by the color of plain text, not its own, and came out gray.
+  ["default:this._applyMinimumContrast(f,it,p.foreground,", "default:this._applyMinimumContrast(f,it,fi?p.background:p.foreground,"],
+];
+const mendXterm = {
+  name: "mend-xterm",
+  setup(build) {
+    build.onLoad({ filter: /@xterm[\\/]xterm[\\/]lib[\\/]xterm\.mjs$/ }, async ({ path }) => {
+      let contents = await readFile(path, "utf8");
+      for (const [is, better] of MENDED) {
+        if (contents.split(is).length !== 2) throw new Error(`xterm.mjs has no ${is}`);
+        contents = contents.replace(is, better);
+      }
+      return { contents };
+    });
+  },
+};
 
 const context = await esbuild.context({
   entryPoints: ["src/main.ts"],
@@ -10,7 +33,11 @@ const context = await esbuild.context({
   bundle: true,
   format: "cjs",
   target: "es2020",
-  external: ["obsidian", ...builtinModules.map((name) => `node:${name}`)],
+  // Without it, @xterm/addon-unicode-graphemes unpacks its table as in a browser. A Buffer of Node.js may lie anywhere
+  // in a block of memory, which the addon does not know, and it then never ends.
+  plugins: [mendXterm],
+  define: { Buffer: "undefined" },
+  external: ["obsidian", "electron", "@codemirror/view", ...builtinModules.map((name) => `node:${name}`)],
   minify: production,
   sourcemap: production ? false : "inline",
   logLevel: "info",

@@ -13,6 +13,7 @@
 export const CONPTY = `
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -36,11 +37,15 @@ public static class TerminalConsole {
 	[DllImport("kernel32", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
 	[DllImport("kernel32", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
 	[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string name, StringBuilder command, IntPtr process, IntPtr thread, bool inherit, uint flags, IntPtr environment, string folder, ref Startup startup, out Started started);
+	[DllImport("kernel32")] static extern bool FreeConsole();
+	[DllImport("kernel32")] static extern bool AttachConsole(int process);
+	[DllImport("kernel32")] static extern int GetConsoleProcessList(int[] processes, int count);
 	[DllImport("kernel32", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
 	[DllImport("kernel32", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint time);
 	[DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out int code);
 
 	static IntPtr console;
+	static Started started;
 	static readonly object closing = new object();
 	static bool closed;
 
@@ -74,6 +79,16 @@ public static class TerminalConsole {
 			}
 		} catch (IOException) {}
 		Close();
+		// All that is in the console is told to end, and has five seconds for it.
+		// A shell that was still starting has not heard it, and would stay.
+		if (WaitForSingleObject(started.Process, 6000) == 0) return;
+		FreeConsole();
+		AttachConsole(started.ProcessId);
+		int[] inside = new int[256];
+		int count = Math.Min(GetConsoleProcessList(inside, inside.Length), inside.Length), self = Process.GetCurrentProcess().Id;
+		for (int i = 0; i < count; i++) {
+			try { if (inside[i] != self) Process.GetProcessById(inside[i]).Kill(); } catch (Exception) { /* it has ended meanwhile */ }
+		}
 	}
 
 	static void Show(Stream from, Stream to) {
@@ -110,7 +125,6 @@ public static class TerminalConsole {
 		// An app that was started in a group of its own ignores Ctrl+C, and
 		// hands that down to all that it starts: here it ends.
 		SetConsoleCtrlHandler(IntPtr.Zero, false);
-		Started started;
 		Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, 0x80000, IntPtr.Zero, null, ref startup, out started));
 		inputRead.Close();
 		outputWrite.Close();
