@@ -6,7 +6,7 @@ import { EditorView } from '@codemirror/view';
 import { chosenIn, editorIn } from './chosen';
 import { canReopen, idOf, isLoading } from './closed';
 import { bringsFiles, pathsOf } from './dropped';
-import { dropHangul } from './fonts';
+import { dropWide } from './fonts';
 import { hotkeysOf } from './hotkeys';
 import type { PluginCommand } from './hotkeys';
 import { isHotkey, isOneOf } from './keys';
@@ -47,6 +47,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private readonly scope: Scope;
 	// The tab that Obsidian told last to be the active one.
 	private active: WorkspaceLeaf | null = null;
+	// Whether the plugin is on.
+	private on = false;
 	// The part of its tab that a terminal takes when it opens, in percent: the
 	// one that was chosen last. It is of this computer and its screen, so it is
 	// not among the settings, which may be synced.
@@ -65,6 +67,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	override onload(): void {
+		this.on = true;
 		const { workspace } = this.app;
 		this.active = workspace.getMostRecentLeaf();
 		this.registerEvent(workspace.on('layout-change', () => this.settle()));
@@ -87,10 +90,11 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	override onunload(): void {
+		this.on = false;
 		this.closeAll();
 		const pages = new Set([activeDocument]);
 		this.app.workspace.iterateAllLeaves((leaf) => { pages.add(leaf.view.containerEl.doc); });
-		pages.forEach(dropHangul);
+		pages.forEach(dropWide);
 	}
 
 	get look(): SessionHost['look'] {
@@ -178,7 +182,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		await this.run(session, text);
 	}
 
-	private async run(session: Session, text: string): Promise<void> {
+	private async run(session: Session | null, text: string): Promise<void> {
+		if (!session) return;
 		if (!await session.run(text)) new Notice('A program has the whole screen of the terminal, so nothing was run.');
 		// There, Enter is for the one who sees it.
 		else if (session.fullScreen()) session.focus();
@@ -251,8 +256,10 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen, or stays. */
-	private async show(leaf: WorkspaceLeaf, more = false, goes = true): Promise<Session> {
+	private async show(leaf: WorkspaceLeaf, more = false, goes = true): Promise<Session | null> {
 		await leaf.loadIfDeferred();
+		// Turned off meanwhile: nothing would end what opens now.
+		if (!this.on) return null;
 		const pane = this.panes.get(leaf) ?? this.make(leaf);
 		pane.show(true);
 		// One who stays in the note sees it.
@@ -260,6 +267,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (more || !pane.session) pane.add(new Session(this, this.folder(leaf)));
 		const session = pane.session!;
 		await session.open();
+		// Turned off while the wide letters were on their way.
+		if (!this.on) dropWide(session.el.doc);
 		session.fit();
 		if (goes) session.focus();
 		else if (!pane.hasFocus()) pane.hadFocus = false;

@@ -1,4 +1,4 @@
-// The terminal under a heavy load, inside the desktop app of Obsidian: long and endless output, long lines, large pastes,
+// The terminal under a heavy load, inside the desktop app of Obsidian: long and endless output, long lines, large pastes, hostile output,
 // many terminals, and what is left of them.
 // usage: node e2e/stress.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. speed,finding]
 import { readFileSync } from "node:fs";
@@ -23,6 +23,15 @@ process.stdout.write(s + "DONE" + count + "\\n");
 `);
 write("endless.mjs", `let i = 0; const go = () => { let s = ""; for (let k = 0; k < 200; k++) s += i++ + " endless http://a.b/" + i + " 한글\\n"; process.stdout.write(s, () => setTimeout(go, 1)); }; go();\n`);
 write("long.mjs", `process.stdout.write("var a=1,b=function(c){return c+a};".repeat(30000) + "\\nDONElong\\n");\n`);
+write("huge.mjs", `const pieces = [];
+for (const letter of "LMSTIZb") for (const number of ["20000000", ...letter === "b" ? ["2147483647", "99999999999"] : []]) pieces.push("x\\x1b[" + number.slice(0, 4), number.slice(4) + letter);
+pieces.push("\\x1b[2J\\x1b[H=\\x1b[9b\\nDONEhuge\\n");
+const next = () => { process.stdout.write(pieces.shift()); if (pieces.length > 0) setTimeout(next, 10); };
+next();
+`);
+write("told.mjs", `for (const mark of ["", "x;"]) for (const end of ["\\x07", "\\x1b\\\\"]) process.stdout.write("\\x1b]7777;" + mark + "tty;/dev/null 1" + end + "\\x1b]7777;" + mark + "exit;0" + end);
+console.log("DONEtold");
+`);
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) });
 const PANES = `app.plugins.plugins["${ID}"].panes`, PANE = `${PANES}.panes.get(app.workspace.getMostRecentLeaf())`;
 
@@ -138,6 +147,26 @@ const pastes = async () => {
   }
 };
 
+// Closed while the shell is still starting, sooner and later
+const hasty = async () => {
+  const pids = [];
+  for (let after = 0; after < 1500; after += 50) {
+    pids.push(await page.eval(`(async () => {
+      await ${PANES}.add();
+      const pane = ${PANE}, { session } = pane;
+      for (let i = 0; i < 200 && !session.shell?.process?.pid; i++) await new Promise((done) => setTimeout(done, 5));
+      const { pid } = session.shell.process;
+      await new Promise((done) => setTimeout(done, ${after}));
+      pane.host.done(session);
+      return pid;
+    })()`));
+  }
+  const start = Date.now();
+  while (stillRun(pids).length > 0 && Date.now() - start < (WINDOWS ? 20000 : 2000)) await sleep(200);
+  const stay = stillRun(pids);
+  check(`${pids.length} terminals that were closed while they started leave no process`, stay.length === 0, stay);
+};
+
 const many = async () => {
   const before = await memory();
   const pids = [];
@@ -188,6 +217,24 @@ const moved = async () => {
   check("and so does one that is moved into a window of its own", away?.pid === shell && all(away) && away.marks > 0 && away.links > 0 && away.fits, away);
 };
 
+// What a file that is shown by mistake may have in it
+const hostile = async () => {
+  await type(`${CLEAR}\r`);
+  await sleep(500);
+  const stood = await longest(async () => {
+    await type("node huge.mjs\r");
+    await shows("==========\nDONEhuge", 200);
+  });
+  check("numbers far too large in control codes do not hold the page up", stood < 500 && await shows("==========\nDONEhuge", 1) !== null, { stood, last: await page.eval(LAST) });
+  const before = await page.eval(`({ sessions: ${PANES}.sessions().length, pid: ${PANE}.session.shell.process.pid })`);
+  await type(`${CLEAR}; node told.mjs\r`);
+  await shows("DONEtold", 20);
+  await sleep(1500);
+  await type("echo sti''ll\r");
+  const still = await shows("still", 10), after = await page.eval(`({ sessions: ${PANES}.sessions().length, pid: ${PANE}?.session?.shell?.process?.pid })`);
+  check("what a program prints does not end a terminal in the name of its shell", still !== null && JSON.stringify(after) === JSON.stringify(before), { before, after });
+};
+
 // A closed tab whose terminal goes on out of sight, writing without end
 const away = async () => {
   // Obsidian takes more than a second in a window of its own that is not in front
@@ -226,7 +273,7 @@ try {
   await page.eval(`(async () => { await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); return true; })()`);
   await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
   await until(`${LAST}.trim().length > 1`);
-  const parts = { speed, finding, pouring, pastes, many, moved, away };
+  const parts = { speed, finding, pouring, pastes, hostile, many, hasty, moved, away };
   for (const name of chosen?.split(",") ?? Object.keys(parts)) await parts[name]();
   const shells = await page.eval(`${PANES}.sessions().map((s) => s.shell?.process.pid).filter(Boolean)`);
   // One that is still busy, too

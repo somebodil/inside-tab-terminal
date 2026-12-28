@@ -4,14 +4,18 @@
 // console that conpty.ts asks for.
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { CONPTY } from './conpty.ts';
 
 export type System = 'mac' | 'windows' | 'linux';
 
-/** What the terminal tells of its shell by an escape code of this number (OSC): `tty;<device>` once, and `exit;<code>`. */
+/**
+ * What the terminal tells of its shell by an escape code of this number (OSC):
+ * `<mark>;tty;<device> <process>` once, and `<mark>;exit;<code>`. The mark is
+ * another one for every shell: without it, it is only something that a program
+ * printed.
+ */
 export const TOLD = 7777;
-
-const TELL = (what: string, value: string) => `printf '\\033]${TOLD};${what};%s\\007' "${value}"`;
 
 /** A program to start, with its arguments and what it adds to the environment. */
 export interface Start {
@@ -22,8 +26,8 @@ export interface Start {
 
 const quoted = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
-/** How a shell is started: `command` is a line as one types it, such as `bash -l`. */
-export function startOf(command: string, system: System, columns: number, rows: number, env: Record<string, string | undefined>): Start {
+/** How a shell is started: `command` is a line as one types it, such as `bash -l`, and `mark` what tells its codes from those of others. */
+export function startOf(command: string, system: System, columns: number, rows: number, env: Record<string, string | undefined>, mark: string): Start {
 	const own: Start['env'] = {
 		TERM: 'xterm-256color',
 		COLORTERM: 'truecolor',
@@ -52,6 +56,9 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	if (!env.LC_ALL && !env.LC_CTYPE && !env.LANG) own.LC_CTYPE = system === 'mac' ? 'UTF-8' : 'C.UTF-8';
 	own.BASH_SILENCE_DEPRECATION_WARNING = '1';
 	const size = `stty columns ${columns} rows ${rows}`;
+	const tell = (what: string, value: string) => `printf '\\033]${TOLD};${mark};${what};%s\\007' "${value}"`;
+	// The shell takes the place of the process that tells this.
+	const tty = tell('tty', '$(tty) $$');
 	// `script` takes no socket for its input, which is what Node.js gives, so
 	// `cat` hands it on through a pipe. The code comes after the shell has
 	// ended, and then `cat` still waits: the end of the input ends it. That is
@@ -61,7 +68,7 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	if (system === 'mac') {
 		return {
 			program: '/bin/sh',
-			args: ['-c', `${input()} | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${TELL('exit', '$?')}; }`, `${size}; ${TELL('tty', '$(tty)')}; exec ${command}`],
+			args: ['-c', `${input()} | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${tell('exit', '$?')}; }`, `${size}; ${tty}; exec ${command}`],
 			env: own,
 		};
 	}
@@ -71,10 +78,10 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	// stays, or kills the shell and leaves what runs in the background. So the
 	// session of the shell is hung up before it.
 	const session = 'pgrep -g 0 -x script | xargs -r pgrep -P | xargs -r pkill -HUP -s; ';
-	const inner = `${size} echo; ${TELL('tty', '$(tty)')}; SHELL=${quoted(env.SHELL ?? '/bin/sh')}; export SHELL; exec ${command}`;
+	const inner = `${size} echo; ${tty}; SHELL=${quoted(env.SHELL ?? '/bin/sh')}; export SHELL; exec ${command}`;
 	return {
 		program: '/bin/sh',
-		args: ['-c', `${input(session)} | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${TELL('exit', '$?')}; }`, inner],
+		args: ['-c', `${input(session)} | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${tell('exit', '$?')}; }`, inner],
 		env: own,
 	};
 }
@@ -96,13 +103,32 @@ export function sizeBytes(columns: number, rows: number): Uint8Array {
 	return bytes;
 }
 
+/** The name of the shell that a line starts, without its folder. */
+function nameOf(command: string): string {
+	const shell = /^\s*(?:"([^"]+)"|(\S+))/.exec(command);
+	return (shell?.[1] ?? shell?.[2] ?? '').split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
+}
+
+const isPowerShell = (name: string) => name === 'powershell' || name === 'pwsh';
+
+/**
+ * The line that starts a shell in a folder. PowerShell takes square brackets in
+ * its name for a pattern, finds no such folder, and starts in another one, so
+ * it has to go there by itself. A line that already says what PowerShell runs
+ * or where stays as it is.
+ */
+export function lineIn(folder: string, command: string): string {
+	if (!isPowerShell(nameOf(command)) || !/[[\]]/.test(folder)) return command;
+	if (/\s[-/](c|com\w*|e|ec|en\w*|f\w*|wd|wo\w*)(?=[\s:]|$)|\.ps1\b/i.test(command)) return command;
+	return `${command} -NoExit -Command Set-Location -LiteralPath ([Environment]::CurrentDirectory)`;
+}
+
 /** A path as one word of a line for the shell that `command` starts: as it is, or in quotes when a sign in it means something there. */
 export function shellWord(path: string, command: string): string {
-	const shell = /^\s*(?:"([^"]+)"|(\S+))/.exec(command);
-	const name = (shell?.[1] ?? shell?.[2] ?? '').split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
-	const windows = ['powershell', 'pwsh', 'cmd'].includes(name);
+	const name = nameOf(command), windows = isPowerShell(name) || name === 'cmd';
 	if ((windows ? /^[\w:\\./-]+$/ : /^[\w@%+=:,./-]+$/).test(path)) return path;
-	if (name === 'powershell' || name === 'pwsh') return `'${path.replace(/'/g, "''")}'`;
+	// Any of these ends a text in quotes there, and two of them are one in it.
+	if (isPowerShell(name)) return `'${path.replace(/['‘’‚‛]/g, '$&$&')}'`;
 	if (name === 'cmd') return `"${path}"`;
 	return quoted(path);
 }
@@ -126,7 +152,10 @@ export interface ShellEvents {
 /** A shell that runs. */
 export class Shell {
 	private process: ChildProcessWithoutNullStreams | null = null;
+	private readonly mark = randomUUID();
+	// Its device, and the process of the shell, which is also the number of its session, while it runs.
 	private device = '';
+	private leader = '';
 	private size: [number, number];
 	private sizing = false;
 	private readonly system: System;
@@ -137,7 +166,7 @@ export class Shell {
 	}
 
 	start(command: string, folder: string, events: ShellEvents): void {
-		const { program, args, env } = startOf(command, this.system, ...this.size, process.env);
+		const { program, args, env } = startOf(lineIn(folder, command), this.system, ...this.size, process.env, this.mark);
 		const child = this.process = spawn(program, args, {
 			cwd: folder,
 			env: { ...process.env, ...env },
@@ -160,11 +189,23 @@ export class Shell {
 		child.on('close', (code) => end(code));
 	}
 
-	/** The terminal told its device: from now on its size can be changed. */
-	onDevice(device: string): void {
-		if (this.device || !/^\/dev\/[\w/]+$/.test(device)) return;
+	/** Takes what came with a code of the number `TOLD`. Gives the code of the shell once that has ended, and else null. */
+	told(text: string): number | null {
+		const [mark, what, value = ''] = text.split(';');
+		if (mark !== this.mark) return null;
+		if (what === 'exit') {
+			// Both numbers are free for others from now on.
+			this.device = this.leader = '';
+			this.end();
+			return Number(value) || 0;
+		}
+		const [, device, leader] = /^(\/dev\/[\w/]+) (\d+)$/.exec(value) ?? [];
+		if (what !== 'tty' || !device) return null;
+		// From now on its size can be changed.
 		this.device = device;
+		this.leader = leader;
 		this.sendSize();
+		return null;
 	}
 
 	type(bytes: Uint8Array): void {
@@ -183,8 +224,10 @@ export class Shell {
 		child.stdin.end();
 		if (this.system === 'windows' || child.pid === undefined) return;
 		// The `script` of Linux ends its shell in a way that leaves what runs in
-		// its background, so all that has this terminal is hung up, too.
-		if (this.system === 'linux' && this.device) execFile('pkill', ['-HUP', '-t', this.device.replace('/dev/', '')], () => {});
+		// its background, so all of the session of the shell is hung up, too. Not
+		// all that has this terminal: a container has numbers of its own for its
+		// terminals, and one that is over leaves its number to the next.
+		if (this.system === 'linux' && this.leader) execFile('pkill', ['-HUP', '-s', this.leader], () => {});
 		try {
 			process.kill(-child.pid, 'SIGHUP');
 		} catch {

@@ -203,11 +203,19 @@
    off in the element itself. */
 .inside-tab-terminal-screen .xterm-rows > div {
 	overflow: clip !important;
-	overflow-clip-margin: 3px;
+	overflow-clip-margin: 4px;
 }
 
 .inside-tab-terminal-screen .xterm-rows > div > span {
 	line-height: calc(1lh - 2 * var(--inside-tab-terminal-lift, 0px));
+}
+
+/* The page would take the empty half away from brackets and commas of Chinese
+   and Japanese that follow each other. And a digit, or a sign such as a heart
+   that is not said to be an emoji, is none, though the font for emoji has it. */
+.inside-tab-terminal-screen .xterm {
+	text-spacing-trim: space-all;
+	font-variant-emoji: unicode;
 }
 
 /* What fonts.ts measures them with. */

@@ -12,6 +12,7 @@
  */
 export const CONPTY = `
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -28,6 +29,10 @@ public static class TerminalConsole {
 		public short Show, Reserved2; public IntPtr Reserved3, Input, Output, Error;
 		public IntPtr Attributes;
 	}
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Entry {
+		public int Length, Usage, ProcessId; public IntPtr Heap; public int Module, Threads, Parent, Priority, Flags;
+		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+	}
 	[StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
 
 	[DllImport("kernel32", SetLastError = true)] static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr security, int size);
@@ -37,6 +42,10 @@ public static class TerminalConsole {
 	[DllImport("kernel32", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
 	[DllImport("kernel32", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
 	[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string name, StringBuilder command, IntPtr process, IntPtr thread, bool inherit, uint flags, IntPtr environment, string folder, ref Startup startup, out Started started);
+	[DllImport("kernel32", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint what, int process);
+	[DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr all, ref Entry entry);
+	[DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr all, ref Entry entry);
+	[DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
 	[DllImport("kernel32")] static extern bool FreeConsole();
 	[DllImport("kernel32")] static extern bool AttachConsole(int process);
 	[DllImport("kernel32")] static extern int GetConsoleProcessList(int[] processes, int count);
@@ -51,8 +60,29 @@ public static class TerminalConsole {
 
 	static void Check(bool done) { if (!done) throw new Win32Exception(Marshal.GetLastWin32Error()); }
 
+	// The programs that draw a console and were started by this one: that of its own, and that of the shell.
+	static List<int> Hosts() {
+		List<int> found = new List<int>();
+		int self = Process.GetCurrentProcess().Id;
+		IntPtr all = CreateToolhelp32Snapshot(2, 0);
+		Entry entry = new Entry();
+		entry.Length = Marshal.SizeOf(typeof(Entry));
+		for (bool more = Process32FirstW(all, ref entry); more; more = Process32NextW(all, ref entry)) {
+			if (entry.Parent == self && entry.Name.ToLowerInvariant() == "conhost.exe") found.Add(entry.ProcessId);
+		}
+		CloseHandle(all);
+		return found;
+	}
+
 	static void Close() {
 		lock (closing) { if (closed) return; closed = true; }
+		// A shell that is only starting is not in its console yet, and would not
+		// hear that this closes.
+		FreeConsole();
+		for (int i = 0; i < 100 && WaitForSingleObject(started.Process, 0) != 0; i++) {
+			if (AttachConsole(started.ProcessId)) { FreeConsole(); break; }
+			Thread.Sleep(50);
+		}
 		ClosePseudoConsole(console);
 	}
 
@@ -80,9 +110,8 @@ public static class TerminalConsole {
 		} catch (IOException) {}
 		Close();
 		// All that is in the console is told to end, and has five seconds for it.
-		// A shell that was still starting has not heard it, and would stay.
+		// One that has not heard it even so would stay.
 		if (WaitForSingleObject(started.Process, 6000) == 0) return;
-		FreeConsole();
 		AttachConsole(started.ProcessId);
 		int[] inside = new int[256];
 		int count = Math.Min(GetConsoleProcessList(inside, inside.Length), inside.Length), self = Process.GetCurrentProcess().Id;
@@ -111,7 +140,13 @@ public static class TerminalConsole {
 		SafeFileHandle inputRead, inputWrite, outputRead, outputWrite;
 		Check(CreatePipe(out inputRead, out inputWrite, IntPtr.Zero, 0));
 		Check(CreatePipe(out outputRead, out outputWrite, IntPtr.Zero, 0));
+		List<int> before = Hosts();
 		Marshal.ThrowExceptionForHR(CreatePseudoConsole(size, inputRead, outputWrite, 0, out console));
+		Process host = null;
+		foreach (int id in Hosts()) {
+			// Its handle is taken now: the number may be that of another program later.
+			try { if (!before.Contains(id)) { host = Process.GetProcessById(id); IntPtr held = host.Handle; } } catch (Exception) { host = null; }
+		}
 
 		IntPtr length = IntPtr.Zero;
 		InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref length);
@@ -142,6 +177,9 @@ public static class TerminalConsole {
 		// What is still to be shown comes while the console closes.
 		Close();
 		show.Join(2000);
+		// At times it hangs while it ends, and would stay for good. What still
+		// runs in it has five seconds to end.
+		try { if (host != null && !host.WaitForExit(6000)) host.Kill(); } catch (Exception) { /* it has ended meanwhile */ }
 		return code;
 	}
 }

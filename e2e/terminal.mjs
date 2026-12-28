@@ -1,5 +1,6 @@
 // The plugin inside the desktop app of Obsidian, on a vault made for the test.
 // usage: node e2e/terminal.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. links,look]
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ID, openObsidian, ready, sleep, stillRun, testVault } from "./obsidian.mjs";
 
@@ -876,6 +877,24 @@ const files = async () => {
   check("Enter starts it again", !restarted.missing, restarted);
 };
 
+// Signs that a shell may take for its own in the name of a folder and of a file
+const names = async () => {
+  await settings({ folder: "file", runCommands: "md: node -e \"console.log(process.argv[1].length, process.cwd())\" {file}" });
+  for (const folder of ["[2024] notes", "a[b", "it’s"]) {
+    const file = `${folder}/a’; echo BAD; ‘b.md`;
+    write(file, "x\n");
+    for (let i = 0; i < 100 && !await page.eval(`!!app.vault.getAbstractFileByPath(${JSON.stringify(file)})`); i++) await sleep(100);
+    await open(file, true);
+    await press(page, "F10", ["Shift"]);
+    const wanted = `${join(t.vault, file).length} ${realpathSync(join(t.vault, folder))}`;
+    let got;
+    for (let i = 0; i < 100 && !got?.text.replace(/\n/g, "").includes(wanted); i++) { await sleep(100); got = await screen(); }
+    check(`a file runs as it is called, and in its folder: ${file}`, got.text.replace(/\n/g, "").includes(wanted) && !/^BAD$/m.test(got.text), { wanted, got });
+    await page.eval(`(async () => { const { panes } = app.plugins.plugins["${ID}"]; for (const session of ${PANE}.sessions.slice()) panes.done(session); app.workspace.getMostRecentLeaf().detach(); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  }
+  await settings({ folder: "vault", runCommands: "py: python3" });
+};
+
 const FINDING = `(() => {
   const el = document.querySelector(".inside-tab-terminal-find"), field = el.querySelector("input"), { terminal, finder } = ${PANE}.session;
   const active = terminal.buffer.active, place = finder?.found[finder.at];
@@ -1032,7 +1051,7 @@ const chosen = async () => {
 };
 
 const drops = async () => {
-  const names = ["it's $(x) 한글.txt", "plain.txt", ...WINDOWS ? [] : ['a"b`c\\d;&.txt']];
+  const names = ["it's $(x) 한글.txt", "plain.txt", "a’; echo BAD; ‘b.txt", ...WINDOWS ? [] : ['a"b`c\\d;&.txt']];
   for (const name of names) write(`in here/${name}`, "x\n");
   const paths = names.map((name) => join(t.vault, "in here", name));
   await focusTerminal();
@@ -1134,6 +1153,70 @@ const look = async () => {
   check("turned off, the plugin leaves no shell and nothing in the tabs", pids.length > 0 && alive.length === 0 && await page.eval(`document.querySelector(".inside-tab-terminal") === null && ![...document.fonts].some((font) => font.family.startsWith("${ID}"))`), { pids, alive });
 };
 
+// What was selected, and is no more, does not come back with another width
+const selected = async () => {
+  const seen = () => page.eval(`(async () => {
+    await new Promise((done) => setTimeout(done, 400));
+    const { terminal, el } = ${PANE}.session;
+    return { drawn: [...el.querySelectorAll(".xterm-selection > div")].filter((part) => part.offsetWidth > 0 && part.offsetHeight > 0).length, text: terminal.getSelection(), cols: terminal.cols };
+  })()`);
+  const width = (px) => page.eval(`(() => { ${PANE}.el.style.width = "${px ? `${px}px` : ""}"; return true; })()`);
+  const select = async () => {
+    const { from, to } = await placeOf("selected-text");
+    await mouse("mousePressed", from);
+    await mouse("mouseMoved", to);
+    await mouse("mouseReleased", to);
+    return seen();
+  };
+  // A key takes the selection away
+  const unselect = async () => {
+    await typed("x");
+    return seen();
+  };
+  await open("a.md");
+  await focusTerminal();
+  await enter(`${CLEAR}; echo ${WINDOWS ? "selected-text" : "selected-'text'"}`);
+  await shows(/\nselected-text/);
+  const first = await select();
+  await width(520);
+  const kept = await seen();
+  check("a selection stays when the terminal gets narrower", first.drawn > 0 && kept.drawn > 0 && kept.cols < first.cols && kept.text === first.text, { first, kept });
+  const none = await unselect();
+  await width(480);
+  const narrow = await seen();
+  await width(0);
+  const wide = await seen();
+  check("one that is gone does not come back in another width", none.drawn === 0 && narrow.cols < none.cols && wide.cols > narrow.cols && narrow.drawn === 0 && wide.drawn === 0, { none, narrow, wide });
+  // Behind another tab meanwhile
+  await select();
+  await unselect();
+  await page.eval(`(async () => { window.__behind = app.workspace.getMostRecentLeaf(); app.workspace.setActiveLeaf(app.workspace.getLeaf("tab"), { focus: true }); await new Promise((r) => setTimeout(r, 400)); return true; })()`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 900, height: await page.eval("innerHeight"), deviceScaleFactor: 0, mobile: false });
+  await sleep(300);
+  await page.eval(`(async () => { app.workspace.getMostRecentLeaf().detach(); app.workspace.setActiveLeaf(window.__behind, { focus: true }); delete window.__behind; await new Promise((r) => setTimeout(r, 400)); return true; })()`);
+  const back = await seen();
+  await page.send("Emulation.clearDeviceMetricsOverride");
+  check("nor when the width changed behind another tab", back.drawn === 0 && back.text === "", back);
+};
+
+// Turned off in the moment in which a terminal opens
+const off = async () => {
+  for (const [what, after] of [["add()", 0], ["toggle()", 0], ["add()", 5], ["add()", 60]]) {
+    await open("a.md");
+    const left = await page.eval(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      if (!app.plugins.plugins["${ID}"]) await app.plugins.enablePlugin("${ID}");
+      const { panes } = app.plugins.plugins["${ID}"];
+      void panes.${what};
+      if (${after}) await sleep(${after});
+      await app.plugins.disablePlugin("${ID}");
+      await sleep(1500);
+      return { seen: document.querySelectorAll(".inside-tab-terminal").length, shells: panes.sessions().map((s) => s.shell?.process?.pid ?? null), fonts: [...document.fonts].filter((font) => font.family.startsWith("${ID}")).length };
+    })()`);
+    check(`turned off ${after} ms after ${what}, the plugin leaves nothing`, left.seen === 0 && left.shells.length === 0 && left.fonts === 0, left);
+  }
+};
+
 try {
   page = await app.connect();
   await app.hide(page);
@@ -1141,7 +1224,7 @@ try {
   const on = await ready(page);
   check("the plugin runs", on.includes(ID), on);
   await shell();
-  const parts = { height, maximizing, hotkeys, several, reopening, files, find, links, chosen, drops, widths, look };
+  const parts = { height, maximizing, hotkeys, several, reopening, files, names, find, links, chosen, drops, selected, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
   const errors = await page.eval(`window.__errors`);
   check("no error on the page", errors.length === 0, errors);

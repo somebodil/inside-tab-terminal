@@ -7,6 +7,7 @@ import { marksOf, themeOf } from './colors';
 import { Finder } from './finder';
 import { fontOf, liftOf } from './fonts';
 import type { Font } from './fonts';
+import { limitNumbers } from './limits';
 import { cellsAt, lineAround } from './lines';
 import { placesIn } from './places';
 import { Shell, TOLD } from './shell';
@@ -125,6 +126,7 @@ export class Session {
 		terminal.loadAddon(this.fitter);
 		// Else an emoji has one cell, and two for the programs that draw around it.
 		terminal.loadAddon(new UnicodeGraphemesAddon());
+		limitNumbers(terminal);
 		terminal.open(this.el);
 		terminal.attachCustomKeyEventHandler((evt) => this.takesKey(evt));
 		terminal.onData((text) => this.typed(text));
@@ -167,6 +169,7 @@ export class Session {
 		if (!this.terminal || turn !== this.turn) return;
 		const { options } = this.terminal;
 		if (options.fontSize === font.fontSize && options.fontFamily === font.fontFamily && options.lineHeight === font.lineHeight) return;
+		this.forget();
 		Object.assign(options, font);
 		this.fit();
 	}
@@ -183,6 +186,7 @@ export class Session {
 	fit(): void {
 		// Hidden, it has no size, and the shell keeps the one it had.
 		if (this.el.clientWidth === 0 || this.el.clientHeight === 0) return;
+		this.forget();
 		this.fitter?.fit();
 		// The height of a row is known to a pixel in all of them: out of few rows, one too many can come.
 		this.fitter?.fit();
@@ -260,6 +264,16 @@ export class Session {
 		this.el.remove();
 	}
 
+	/**
+	 * Has xterm.js forget what was selected, and is no more: it draws that again
+	 * in another size. Its API has nothing for it.
+	 */
+	private forget(): void {
+		if (!this.terminal || this.terminal.hasSelection()) return;
+		const { _core: core } = this.terminal as { _core?: { _renderService?: { _renderer?: { value?: { _selectionRenderModel?: { clear?(): void } } } } } };
+		core?._renderService?._renderer?.value?._selectionRenderModel?.clear?.();
+	}
+
 	/** Has the letters stand so high in the rows that nothing of them is cut off. */
 	private lift(): void {
 		const { fontFamily = '', fontSize = 0, lineHeight = 0 } = this.terminal!.options;
@@ -307,12 +321,7 @@ export class Session {
 	}
 
 	private told(told: string): boolean {
-		const [what, value = ''] = told.split(';');
-		if (what === 'tty') this.shell?.onDevice(value);
-		else if (what === 'exit') {
-			this.code = Number(value) || 0;
-			this.shell?.end();
-		}
+		this.code = this.shell?.told(told) ?? this.code;
 		return true;
 	}
 

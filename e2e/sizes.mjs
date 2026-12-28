@@ -391,6 +391,91 @@ all: try {
     check(`Korean stands close together in the font ${family || "of Obsidian"}, ${seen.empty.toFixed(1)}% of its cells left empty`, seen.fonts.includes(OWN) && seen.empty > -1 && seen.empty < 15, seen);
   }
   await settings({ fontFamily: "" });
+  // Letters of two cells, in every font and size: more than an eighth of the cells left empty takes a word apart
+  const WIDE = ["가나다뷁", "漢字語鬱", "かなカナ", "「」、。", "ＡＢ（！"];
+  const has = (family) => page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi_g").width; }; return ["serif", "sans-serif", "monospace"].some((other) => w("'${family}', " + other) !== w(other)); })()`);
+  for (const ratio of [1, 2]) {
+    await metrics(1100, 800, ratio);
+    for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Noto Mono", "Noto Sans Mono", "Hack", "Menlo", "Monaco", "SF Mono", "Andale Mono", "PT Mono", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
+      if (family && !await has(family)) continue;
+      const apart = [];
+      let most = 0;
+      for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
+        await settings({ fontFamily: family, fontSize });
+        const empty = await page.eval(`(async () => {
+          const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell;
+          await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H" + ${JSON.stringify(WIDE)}.join("\\r\\n"), done));
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const rows = [...session.el.querySelectorAll(".xterm-rows > div")];
+          return ${JSON.stringify(WIDE)}.map((text, row) => [...rows[row].children].filter((span) => /[^\\s\\w]/.test(span.textContent)).map((span) => 100 * (parseFloat(getComputedStyle(span).letterSpacing) || 0) / (2 * width)));
+        })()`);
+        WIDE.forEach((text, i) => {
+          const far = empty[i].length > 0 ? Math.max(...empty[i]) : NaN;
+          most = Math.max(most, far);
+          if (!(far < 13) || Math.min(...empty[i]) < -1) apart.push(`${text} at ${fontSize}: ${empty[i].map((v) => v.toFixed(1))}`);
+        });
+      }
+      check(`letters of two cells stand close together in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty`, apart.length === 0, apart);
+    }
+  }
+  // Emoji fill their two cells as well, whatever they are made of, and nothing is cut off. Signs of one cell are none of them: as an emoji, one would be twice as wide.
+  // The font of Windows has no flags, only the letters of the land
+  const EMOJI = ["😀", "✅", "🚀", "⚠️", "❤️", "☑️", "👨‍👩‍👧", "👍🏽", ...(WINDOWS ? [] : ["🇰🇷"]), "1️⃣", "⌚"], SIGNS = ["1", "#", "©", "▶", "✔", "❤"];
+  const seen = async (clip) => (await page.send("Page.captureScreenshot", { format: "png", clip })).data;
+  const uncut = async (look) => {
+    await page.eval(`(() => { const style = document.createElement("style"); style.id = "uncut"; style.textContent = ".inside-tab-terminal-screen .xterm-rows > div { overflow: visible !important; }"; document.head.append(style); return true; })()`);
+    try { return await look(); } finally { await page.eval(`(() => { document.getElementById("uncut").remove(); return true; })()`); }
+  };
+  const drawn = await page.eval(`new FontFace("emoji", 'local("Apple Color Emoji"), local("AppleColorEmoji"), local("Segoe UI Emoji"), local("SegoeUIEmoji"), local("Noto Color Emoji"), local("NotoColorEmoji")').load().then(() => true, () => false)`);
+  if (!drawn) console.log("no font for emoji here, so nothing about them");
+  else for (const ratio of [1, 2]) {
+    await metrics(1100, 800, ratio);
+    for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas"]) {
+      if (family && !await has(family)) continue;
+      const wrong = [];
+      let most = 0;
+      for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
+        await settings({ fontFamily: family, fontSize });
+        // The console of Windows draws its own rows once more in a new size
+        if (WINDOWS) await sleep(600);
+        // As many at once as there are rows in the largest font
+        for (const some of [SIGNS, EMOJI.slice(0, 6), EMOJI.slice(6)]) {
+          const { spans, clip } = await page.eval(`(async () => {
+            const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell, all = ${JSON.stringify(some)};
+            const rows = () => [...session.el.querySelectorAll(".xterm-rows > div")];
+            // Again when the shell wrote its line into it, as it does in a new size
+            for (let left = 20; ; left--) {
+              await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + all.map((sign) => "\\x1b[2K" + sign + "|").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
+              if (all.every((sign, i) => rows()[i]?.textContent.trimEnd() === sign + "|")) break;
+              if (!left) throw new Error("not shown: " + rows().slice(0, all.length).map((row) => row.textContent).join(" "));
+              await new Promise((done) => setTimeout(done, 50));
+            }
+            const buffer = terminal.buffer.active, { x, y } = rows()[0].getBoundingClientRect();
+            return {
+              spans: all.map((sign, i) => {
+                const cells = buffer.getLine(buffer.viewportY + i).getCell(0).getWidth();
+                return { sign, cells, empty: 100 * (parseFloat(getComputedStyle(rows()[i].firstElementChild).letterSpacing) || 0) / (cells * width) };
+              }),
+              clip: { x, y, width: 2 * width, height: (all.length + 1) * height, scale: 1 },
+            };
+          })()`);
+          for (const { sign, cells, empty } of spans) {
+            const two = EMOJI.includes(sign);
+            if (two) most = Math.max(most, empty);
+            if (cells !== (two ? 2 : 1) || (two ? !(empty < 13 && empty > -5) : !(empty > -90))) wrong.push(`${sign} at ${fontSize}: ${cells} cells, ${empty.toFixed(1)}%`);
+          }
+          // The same picture when a row cuts nothing off
+          let cut = true;
+          // What is cut off is so every time, and what a shell writes meanwhile is not
+          for (let left = 3; cut && left > 0; left--) cut = await seen(clip) !== await uncut(() => seen(clip));
+          if (cut) wrong.push(`cut off at ${fontSize}`);
+        }
+      }
+      check(`emoji fill their two cells in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty, and none is cut off`, wrong.length === 0, wrong);
+    }
+  }
+  await settings({ fontFamily: "", fontSize: 14 });
+  await mixed();
   // The parts of three syllables, as a Mac writes the names of files
   const parts = "각난닭".normalize("NFD");
   write("parts.mjs", `process.stdout.write(${JSON.stringify(`${parts}\n`)});`);

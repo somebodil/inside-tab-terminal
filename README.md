@@ -17,7 +17,7 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 
 It is a real terminal, so `vim`, `top`, `ssh` and the like work, and it keeps the last 10,000 rows of what they print. Korean, Chinese, Japanese and emoji take the room that programs expect. It takes the colors of your theme, light or dark, and its monospace font. When that is a font whose letters are not all of one width, it takes one of the system instead: in a terminal, such letters would stand apart.
 
-A letter of Korean has the room of two letters of English, and few fonts for a terminal have any. Those that the system lends are too narrow for that room, and the words fall apart. The plugin has letters of Korean with it, from D2Coding, and makes them as large as the two cells and the height of a row allow; English stays in your font. A font that has Korean of the right width, such as D2Coding itself, keeps its own.
+A letter of Korean has the room of two letters of English, and few fonts for a terminal have any. Those that the system lends are too narrow for that room, and the words fall apart. The plugin has letters of Korean with it, from D2Coding, and makes them as large as the two cells and the height of a row allow; English stays in your font. Chinese, Japanese, signs as wide as they are, such as 「」, and emoji come from the fonts of the system, made to fill the two cells as well. A font that has these letters in the right width, such as D2Coding for Korean, keeps its own.
 
 ## Keys in a terminal
 
@@ -66,15 +66,15 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.8.1 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
+0.8.2 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
 
 What is not as it could be:
 
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
+- **On Windows, some signs of one cell run into the next one,** such as ✔, ❤ and ★: the fonts for a terminal there have none, and those that Windows lends are wider. Flags are the letters of the land, as its font for emoji has no flags.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.
-- **In a few small sizes a letter with a mark on top,** such as Å, loses the tip of the mark where the row has a color of its own. The rest of a letter, and `_`, are whole in every size from 10 to 22 pixels.
-- **Chinese and Japanese, and signs as wide as they are,** such as 「」, still come from the system, with a gap after each when your font has none.
+- **In some sizes a letter with a mark on top,** such as Å, loses the tip of the mark where the row has a color of its own, up to an eighth of its strokes at 10 pixels on Linux. A higher row would have room for it, and break the lines of frames. The rest of a letter, and `_`, are whole in every size from 10 to 22 pixels.
 - **Emoji that are newer than Unicode 15** take one cell and not two.
 
 ## Development
@@ -91,8 +91,8 @@ npm run build   # type check, then the main.js to install
 The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault that they make, and check it through the debugging port of the app: `node e2e/terminal.mjs <work folder> <folder with the three files> <Obsidian program> <label>`, and the others in the same way.
 
 - `terminal.mjs`: what the plugin does.
-- `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, and no letter cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
-- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
+- `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, no gaps between the letters that have two cells or around emoji, and nothing cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
+- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, output that would stop Obsidian or end a terminal, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.
 
