@@ -5,6 +5,7 @@ import type { App, WorkspaceLeaf } from 'obsidian';
 import { EditorView } from '@codemirror/view';
 import { chosenIn, editorIn } from './chosen';
 import { bringsFiles, pathsOf } from './dropped';
+import { dropHangul } from './fonts';
 import { isOneOf } from './keys';
 import { Pane } from './pane';
 import type { PaneHost } from './pane';
@@ -66,6 +67,9 @@ export class Panes extends Component implements SessionHost, PaneHost {
 
 	override onunload(): void {
 		this.closeAll();
+		const pages = new Set([activeDocument]);
+		this.app.workspace.iterateAllLeaves((leaf) => { pages.add(leaf.view.containerEl.doc); });
+		pages.forEach(dropHangul);
 	}
 
 	get look(): SessionHost['look'] {

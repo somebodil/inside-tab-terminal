@@ -15,6 +15,8 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 
 It is a real terminal, so `vim`, `top`, `ssh` and the like work, and it keeps the last 10,000 rows of what they print. Korean, Chinese, Japanese and emoji take the room that programs expect. It takes the colors of your theme, light or dark, and its monospace font. When that is a font whose letters are not all of one width, it takes one of the system instead: in a terminal, such letters would stand apart.
 
+A letter of Korean has the room of two letters of English, and few fonts for a terminal have any. Those that the system lends are too narrow for that room, and the words fall apart. The plugin has letters of Korean with it, from D2Coding, and makes them as large as the two cells and the height of a row allow; English stays in your font. A font that has Korean of the right width, such as D2Coding itself, keeps its own.
+
 ## Keys in a terminal
 
 | | |
@@ -52,6 +54,7 @@ What is not as it could be:
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.
+- **Chinese and Japanese, and signs as wide as they are,** such as 「」, still come from the system, with a gap after each when your font has none.
 - **Emoji that are newer than Unicode 15** take one cell and not two.
 
 ## Development
@@ -73,6 +76,8 @@ The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault 
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.
 
+`font/hangul.woff2` has the letters of Korean of [D2Coding](https://github.com/naver/d2codingfont) 1.4.0 and no others, under another name, as its license asks. `uv run font/hangul.py` makes it again. The build puts it into `main.js`.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The font in `font` is Copyright (c) 2015, NAVER Corporation, under the [SIL Open Font License 1.1](font/OFL.txt), which `main.js` has at its beginning.

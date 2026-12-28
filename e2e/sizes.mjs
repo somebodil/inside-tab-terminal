@@ -244,6 +244,52 @@ try {
     await sound(`letters of ${size} pixels`, size === 30 || size === 5 ? `letters-${size}` : undefined);
   }
   await settings({ fontSize: 14 });
+
+  // Korean: whose letters are drawn, and how much of their cells stays empty, in percent
+  await page.send("DOM.enable", {});
+  await page.send("CSS.enable", {});
+  const seenNow = async (starts) => {
+    const seen = await page.eval(`(() => {
+      const { session } = ${PANE}, { width } = session.terminal._core._renderService.dimensions.css.cell, row = [...session.el.querySelectorAll(".xterm-rows > div")].findIndex((el) => el.textContent.startsWith(${JSON.stringify(starts)}));
+      const span = session.el.querySelectorAll(".xterm-rows > div")[row].firstElementChild;
+      return { row, empty: 100 * parseFloat(getComputedStyle(span).letterSpacing || 0) / (2 * width), family: session.terminal.options.fontFamily.split(",")[0] };
+    })()`);
+    const { root } = await page.send("DOM.getDocument", { depth: 0 });
+    const { nodeIds } = await page.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: `.inside-tab-terminal-screen:not(.is-hidden) .xterm-rows > div:nth-child(${seen.row + 1}) > span:first-child` });
+    const { fonts } = await page.send("CSS.getPlatformFontsForNode", { nodeId: nodeIds[0] });
+    return { ...seen, fonts: fonts.map(({ familyName, glyphCount }) => `${familyName} ${glyphCount}`) };
+  };
+  // The console of Windows draws the rows once more a while after a change, and a row is gone while it is looked at
+  const korean = async (starts = "가나다") => {
+    for (let left = 10; ; left--) {
+      try { return await seenNow(starts); } catch (error) { if (!left) throw error; }
+      await sleep(200);
+    }
+  };
+  const OWN = "Inside Tab Terminal Hangul 14";
+  for (const family of ["", "Courier New", "Monaco", "Consolas", "DejaVu Sans Mono"]) {
+    await settings({ fontFamily: family });
+    const seen = await korean();
+    check(`Korean stands close together in the font ${family || "of Obsidian"}, ${seen.empty.toFixed(1)}% of its cells left empty`, seen.fonts.includes(OWN) && seen.empty > -1 && seen.empty < 15, seen);
+  }
+  await settings({ fontFamily: "" });
+  // The parts of three syllables, as a Mac writes the names of files
+  const parts = "각난닭".normalize("NFD");
+  write("parts.mjs", `process.stdout.write(${JSON.stringify(`${parts}\n`)});`);
+  await run("node parts.mjs");
+  const whole = await korean(parts);
+  check("syllables that are written as their parts are put together", whole.fonts.join() === OWN.replace("14", "3") && Math.abs(whole.empty) < 15, whole);
+  await shot("korean");
+  await mixed();
+  // A font that has letters of Korean in the right width keeps them
+  for (const family of ["Noto Sans Mono CJK KR", "GulimChe", "D2Coding", "NanumGothicCoding"]) {
+    if (!await page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi").width; }; return w("'${family}', serif") !== w("serif") && w("'${family}', serif") === 100; })()`)) continue;
+    await settings({ fontFamily: family });
+    const seen = await korean();
+    check(`the font ${family} keeps its own Korean`, !seen.fonts.includes(OWN) && Math.abs(seen.empty) < 5, seen);
+  }
+  await settings({ fontFamily: "" });
+
   for (const family of ["Courier New", "Monaco", "Georgia", "No Such Font", "Menlo, D2Coding"]) {
     await settings({ fontFamily: family });
     await sound(`the font ${family}`, `font-${family.replace(/\W+/g, "-")}`);

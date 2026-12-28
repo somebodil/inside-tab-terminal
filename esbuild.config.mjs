@@ -27,6 +27,9 @@ const mendXterm = {
   },
 };
 
+// The font of font/ goes with its license, which main.js has to have in it: a plugin is three files.
+const fontLicense = await readFile("font/OFL.txt", "utf8");
+
 const context = await esbuild.context({
   entryPoints: ["src/main.ts"],
   outfile: "main.js",
@@ -37,6 +40,8 @@ const context = await esbuild.context({
   // in a block of memory, which the addon does not know, and it then never ends.
   plugins: [mendXterm],
   define: { Buffer: "undefined" },
+  loader: { ".woff2": "dataurl" },
+  banner: { js: `/*!\nThe letters of Korean in this file are those of D2Coding, under another name (font/hangul.py):\n\n${fontLicense}*/` },
   external: ["obsidian", "electron", "@codemirror/view", ...builtinModules.map((name) => `node:${name}`)],
   minify: production,
   sourcemap: production ? false : "inline",

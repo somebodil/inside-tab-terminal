@@ -5,7 +5,8 @@ import type { ILink, Terminal } from '@xterm/xterm';
 import { Platform } from 'obsidian';
 import { marksOf, themeOf } from './colors';
 import { Finder } from './finder';
-import { fixedWidthOf, lineHeightOf } from './fonts';
+import { fontOf } from './fonts';
+import type { Font } from './fonts';
 import { cellsAt, lineAround } from './lines';
 import { placesIn } from './places';
 import { Shell, TOLD } from './shell';
@@ -49,6 +50,8 @@ export class Session {
 	private started = 0;
 	private heard = 0;
 	private closed = false;
+	// How often another font was asked for.
+	private turn = 0;
 	// The code that the terminal told of its shell.
 	private code = 0;
 
@@ -140,6 +143,8 @@ export class Session {
 			}
 			return true;
 		});
+		// Another window has its own fonts.
+		this.el.onWindowMigrated(() => void this.useFont());
 		terminal.registerLinkProvider({ provideLinks: (row, give) => give(this.linksOn(row)) });
 		this.fit();
 		this.start();
@@ -148,9 +153,9 @@ export class Session {
 	/** Takes over the font of the settings, if it is another one. */
 	async useFont(): Promise<void> {
 		if (!this.terminal) return;
-		const font = await this.font();
-		// Closed meanwhile.
-		if (!this.terminal) return;
+		const turn = ++this.turn, font = await this.font();
+		// Closed meanwhile, or asked for another one, which may be there sooner.
+		if (!this.terminal || turn !== this.turn) return;
 		const { options } = this.terminal;
 		if (options.fontSize === font.fontSize && options.fontFamily === font.fontFamily && options.lineHeight === font.lineHeight) return;
 		Object.assign(options, font);
@@ -231,13 +236,11 @@ export class Session {
 		this.el.remove();
 	}
 
-	private async font(): Promise<{ fontSize: number; fontFamily: string; lineHeight: number }> {
+	private async font(): Promise<Font> {
 		const wanted = () => this.host.look.fontFamily || getComputedStyle(activeDocument.body).getPropertyValue('--font-monospace');
 		// A font that is still to load has no widths of its own.
 		await activeDocument.fonts.load(`16px ${wanted()}`).catch(() => { /* not a list of fonts */ });
-		const fontFamily = fixedWidthOf(wanted());
-		const { fontSize } = this.host.look;
-		return { fontSize, fontFamily, lineHeight: lineHeightOf(fontFamily, fontSize) };
+		return fontOf(this.el.doc, wanted(), this.host.look.fontSize);
 	}
 
 	private start(): void {

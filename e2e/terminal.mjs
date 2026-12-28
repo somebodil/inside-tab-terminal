@@ -506,6 +506,9 @@ const look = async () => {
   const still = await state();
   await settings({ toggleKeys: "Alt+F12", fontSize: 14 });
   check("the font and the keys follow the settings at once", larger.font === 20 && still.shown, { larger, still });
+  // The letters of Korean for the first of two sizes take longer than those for the second, which the page has
+  const last = await page.eval(`(async () => { const plugin = app.plugins.plugins["${ID}"]; void plugin.changeSettings({ fontSize: 9 }); void plugin.changeSettings({ fontSize: 14 }); await new Promise((r) => setTimeout(r, 500)); return ${PANE}.session.terminal.options.fontSize; })()`);
+  check("of two sizes, one right after the other, the last one stays", last === 14, last);
   // A font for reading in the place of the monospace one, as some themes and plugins have it. One that the system lacks is not drawn, and stays in the list.
   const cell = `${PANE}.session.terminal._core._renderService.dimensions.css.cell.width`;
   const width = await page.eval(cell);
@@ -536,7 +539,7 @@ const look = async () => {
   await page.eval(`(async () => { await app.plugins.disablePlugin("${ID}"); return true; })()`);
   await sleep(WINDOWS ? 2500 : 1000);
   const alive = stillRun(pids);
-  check("turned off, the plugin leaves no shell and nothing in the tabs", pids.length > 0 && alive.length === 0 && await page.eval(`document.querySelector(".inside-tab-terminal") === null`), { pids, alive });
+  check("turned off, the plugin leaves no shell and nothing in the tabs", pids.length > 0 && alive.length === 0 && await page.eval(`document.querySelector(".inside-tab-terminal") === null && ![...document.fonts].some((font) => font.family.startsWith("${ID}"))`), { pids, alive });
 };
 
 try {
