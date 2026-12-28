@@ -47,14 +47,15 @@ export const DEFAULT_SETTINGS: Settings = {
 	].join('\n'),
 
 	toggleKeys: 'Alt+F12',
-	newKeys: 'Ctrl+Shift+T, Cmd+T',
-	closeKeys: 'Ctrl+W, Cmd+W',
-	nextKeys: Platform.isMacOS ? 'Cmd+]' : 'Ctrl+PageDown',
-	previousKeys: Platform.isMacOS ? 'Cmd+[' : 'Ctrl+PageUp',
-	higherKeys: Platform.isMacOS ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
-	lowerKeys: Platform.isMacOS ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
-	// Elsewhere Ctrl+F is a key of the shell.
-	findKeys: Platform.isMacOS ? 'Cmd+F' : 'Ctrl+Shift+F',
+	// Those of a terminal have Ctrl+Shift on every system: a shell has keys with
+	// Ctrl alone, and Obsidian has the same ones for its own tabs.
+	newKeys: 'Ctrl+Shift+T',
+	closeKeys: 'Ctrl+Shift+W',
+	nextKeys: 'Ctrl+Shift+PageDown',
+	previousKeys: 'Ctrl+Shift+PageUp',
+	higherKeys: 'Ctrl+Shift+Up',
+	lowerKeys: 'Ctrl+Shift+Down',
+	findKeys: 'Ctrl+Shift+F',
 	// Elsewhere Ctrl+R is a key of many an editor.
 	runKeys: Platform.isMacOS ? 'Shift+F10, Ctrl+R' : 'Shift+F10',
 	runTextKeys: 'Shift+F9',

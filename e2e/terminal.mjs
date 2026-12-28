@@ -15,13 +15,14 @@ write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, "[": 219, "]": 221 };
-const FIND = MAC ? ["f", ["Meta"]] : ["f", ["Ctrl", "Shift"]], HELD = MAC ? 4 : 2;
-const NEXT = MAC ? ["]", ["Meta"]] : ["PageDown", ["Ctrl"]], PREVIOUS = MAC ? ["[", ["Meta"]] : ["PageUp", ["Ctrl"]];
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34 };
+const HELD = MAC ? 4 : 2;
+// The keys of a terminal, the same on every system
+const [FIND, NEW, CLOSE, NEXT, PREVIOUS, UP, DOWN] = ["f", "t", "w", "PageDown", "PageUp", "ArrowUp", "ArrowDown"].map((key) => [key, ["Ctrl", "Shift"]]);
 // The key as it types; `code` for one that types something else than what is printed on it
 const press = async (page, key, mods = [], code = null) => {
   const modifiers = mods.reduce((sum, mod) => sum | { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 }[mod], 0);
-  const event = { key, code: code ?? { "[": "BracketLeft", "]": "BracketRight" }[key] ?? (key.length === 1 ? `Key${key.toUpperCase()}` : key), windowsVirtualKeyCode: CODES[key] ?? (code?.at(-1) ?? key.toUpperCase()).charCodeAt(0), modifiers };
+  const event = { key, code: code ?? (key.length === 1 ? `Key${key.toUpperCase()}` : key), windowsVirtualKeyCode: CODES[key] ?? (code?.at(-1) ?? key.toUpperCase()).charCodeAt(0), modifiers };
   const text = key === "Enter" ? "\r" : "";
   await page.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, text });
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
@@ -202,7 +203,6 @@ const height = async () => {
   await drag((await holds()).tab, -0.2 * whole);
   const tab = await state();
   check("so does the room beside the tabs of the terminals, and a tab does not", Math.abs(beside.part - 0.4) < 0.02 && beside.inTerminal && Math.abs(finger.part - 0.5) < 0.03 && tab.part === finger.part, { beside, finger, tab });
-  const UP = ["ArrowUp", [MAC ? "Meta" : "Ctrl", "Shift"]], DOWN = ["ArrowDown", UP[1]];
   await press(page, ...UP);
   const up = await state();
   await press(page, ...DOWN);
@@ -228,7 +228,7 @@ const height = async () => {
   await shows(PROMPT);
   const next = await state(), kept = await page.eval(`app.loadLocalStorage("${ID}-height")`);
   check("the next terminal opens as high, and the height is kept for the next start", Math.abs(next.part - again.part) < 0.01 && Math.abs(kept / 100 - again.part) < 0.01, { again, next, kept });
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); app.workspace.setActiveLeaf(app.workspace.getLeaf("tab"), { focus: true }); return true; })()`);
   await sleep(300);
   await press(page, "F12", ["Alt"]);
@@ -240,7 +240,7 @@ const height = async () => {
   await drag((await holds()).line, -0.6 * whole);
   const full = await state();
   check("in an empty tab it has all of it, and can be dragged lower and back", alone.part > 0.95 && Math.abs(half.part - 0.5) < 0.03 && full.part > 0.95, { alone, half, full });
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
 
   // A window of its own
   const parts = await page.eval(`(async () => {
@@ -303,7 +303,7 @@ const hotkeys = async () => {
   const field = await finding();
   await press(page, "Escape");
   check("the other commands of the plugin have theirs in the terminal, too", two.names.length === 2 && two.inTerminal && field.inField, { two, field });
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   const said = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const said = document.querySelector(".modal.mod-settings .vertical-tab-content .setting-item:not(.setting-item-heading) .setting-item-description").textContent; app.setting.close(); return said; })()`);
   check("the settings of the plugin say which keys Hotkeys has", said.includes("Alt+J, F8 (Show or hide the terminal); Alt+N (New terminal)"), said);
   // A version of Obsidian that keeps them in another way
@@ -317,7 +317,7 @@ const hotkeys = async () => {
 const several = async () => {
   await enter(`${CLEAR}; echo fir'st'`);
   await shows(/^first/m);
-  await press(page, "t", ["Ctrl", "Shift"]);
+  await press(page, ...NEW);
   await shows(PROMPT);
   const two = await state();
   check("Ctrl+Shift+T opens a second terminal in the same tab, and goes to it", two.tabs === 1 && two.names.join() === "Terminal 1,Terminal 2*" && two.seen === 1 && two.inTerminal && !/^first/m.test((await screen()).text), two);
@@ -333,27 +333,41 @@ const several = async () => {
   await click(".inside-tab-terminal-tab:nth-child(2)");
   const clicked = await state();
   check("a click on a tab goes to its terminal", clicked.names[1] === "Terminal 2*" && clicked.inTerminal, clicked);
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   const closed = await state();
-  check("Ctrl+W closes that terminal only, and goes to the one beside it", closed.names.join() === "Terminal 1,Terminal 3*" && closed.tabs === 1 && closed.file === "a.md" && closed.inTerminal, closed);
+  check("Ctrl+Shift+W closes that terminal only, and goes to the one beside it", closed.names.join() === "Terminal 1,Terminal 3*" && closed.tabs === 1 && closed.file === "a.md" && closed.inTerminal, closed);
   await click(".inside-tab-terminal-tab > .clickable-icon");
   const crossed = await state();
   check("the x of a tab closes it, too", crossed.names.join() === "Terminal 1*", crossed);
-  if (MAC) {
-    await press(page, "t", ["Meta"]);
-    await shows(PROMPT);
-    const more = await state();
-    await press(page, "w", ["Meta"]);
-    const less = await state();
-    check("Cmd+T and Cmd+W do the same as with Ctrl", more.names.length === 2 && more.tabs === 1 && less.names.length === 1 && less.tabs === 1 && less.inTerminal, { more, less });
-  }
+  await press(page, ...NEXT);
+  await press(page, ...PREVIOUS);
+  const only = await state();
+  check("with one terminal they do nothing", only.names.join() === "Terminal 1*" && only.file === "a.md" && only.inTerminal && !/;|~/.test((await screen()).text.split("\n").at(-1).slice(-3)), only);
+  await press(page, "ㅆ", NEW[1], "KeyT");
+  await shows(PROMPT);
+  const more = await state();
+  await press(page, "ㅉ", CLOSE[1], "KeyW");
+  const less = await state();
+  check("the keys are the same while one writes Korean", more.names.length === 2 && more.inTerminal && less.names.length === 1 && less.tabs === 1 && less.inTerminal, { more, less });
   if (!WINDOWS) {
+    await enter("echo one two");
+    await shows(/\none two/);
+    await page.send("Input.insertText", { text: "echo le'ft' gone" });
+    await press(page, "w", ["Ctrl"]);
+    await press(page, "Enter");
+    const word = await shows(/\nleft$/m), kept = await state();
+    check("Ctrl+W is the shell's, and deletes a word", !word.missing && kept.names.length === 1, { word, kept });
+    await press(page, ...NEW);
+    await shows(PROMPT);
     await enter("printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'");
     await sleep(500);
+    await settings({ closeKeys: "Ctrl+W, Ctrl+Shift+W" });
     await press(page, "w", ["Ctrl"]);
     const vim = await state();
-    check("a program that has the whole screen gets Ctrl+W", vim.names.length === 1, vim);
-    await press(page, "Enter");
+    await press(page, ...CLOSE);
+    const ended = await state();
+    await settings({ closeKeys: "Ctrl+Shift+W" });
+    check("a program that has the whole screen gets a key with Ctrl alone, also one that is set to close it, and none with Shift", vim.names.length === 2 && ended.names.length === 1 && ended.inTerminal, { vim, ended });
   }
 
   // Tabs of Obsidian: each has its own terminals
@@ -364,10 +378,10 @@ const several = async () => {
   await enter("echo sec'ond'");
   const second = await shows(/\nsecond/), own = await state();
   check("another tab has none, and gets its own", other.names.length === 0 && other.tabs === 2 && own.names.join() === "Terminal 1*" && own.panes === 2 && !second.missing && !/^first/m.test(second.text), { other, own });
-  await page.eval(`(() => { app.hotkeyManager.setHotkeys("workspace:next-tab", [{ modifiers: ["Ctrl"], key: "Tab" }, { modifiers: ${JSON.stringify(NEXT[1])}, key: "${NEXT[0]}" }]); app.hotkeyManager.bake(); return true; })()`);
-  await press(page, ...NEXT);
+  // A Mac has only the first of them
+  await press(page, MAC ? "Tab" : "PageDown", ["Ctrl"]);
   const first = await state();
-  check("with one terminal, the same key goes to Obsidian, here to the next tab, into the terminal that one was in", first.file === "a.md" && first.inTerminal && /^first/m.test((await screen()).text), first);
+  check(`${MAC ? "Ctrl+Tab" : "Ctrl+PageDown"} goes to the next tab of Obsidian, into the terminal that one was in`, first.file === "a.md" && first.inTerminal && /^first/m.test((await screen()).text), first);
   await page.eval(`(() => { app.workspace.getMostRecentLeaf().view.editor.focus(); return true; })()`);
   await press(page, "Tab", ["Ctrl"]);
   await press(page, "Tab", ["Ctrl"]);
@@ -392,9 +406,9 @@ const several = async () => {
   check("a tab that is closed ends its shells", left.panes === 1 && left.file === "b.md" && pids.length === 1 && alive.length === 0, { left, pids, alive });
   await focusTerminal();
   await page.eval(`(() => { window.__closed = ${PANE}; window.__closed.hadFocus = true; return true; })()`);
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   const last = await state();
-  check("Ctrl+W in the last terminal leaves the note, with the cursor in it", last.panes === 0 && last.file === "b.md" && last.inNote, last);
+  check("Ctrl+Shift+W in the last terminal leaves the note, with the cursor in it", last.panes === 0 && last.file === "b.md" && last.inNote, last);
   check("and nothing that listens to the tab", await page.eval(`window.__closed.hadFocus`), null);
 };
 
@@ -475,14 +489,14 @@ const find = async () => {
   check("Esc closes it, takes the marks away and goes back to the terminal", !closed.open && closed.marks === 0 && back.inTerminal && !free.missing, { closed, back });
 
   // Two terminals, one field
-  await press(page, "t", ["Ctrl", "Shift"]);
+  await press(page, ...NEW);
   await shows(PROMPT);
   await press(page, ...FIND);
   const other = await finding();
   await press(page, ...PREVIOUS);
   await press(page, ...FIND);
   const first = await finding();
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   const left = await state(), last = await finding();
   await press(page, "F12", ["Alt"]);
   const hidden = await state();
@@ -682,7 +696,7 @@ const look = async () => {
   await shows(PROMPT);
   const alone = await state();
   check("in an empty tab the terminal has all of it", alone.type === "empty" && alone.part > 0.95 && alone.inTerminal, alone);
-  await press(page, "w", ["Ctrl"]);
+  await press(page, ...CLOSE);
   const gone = await state();
   check("and the tab goes with its last terminal", gone.tabs === alone.tabs - 1, { alone, gone });
 

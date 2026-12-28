@@ -5,10 +5,10 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 - **Alt+F12** opens a terminal in the tab you work in, and goes to it. Alt+F12 in the terminal hides it, and what runs in it goes on. On most Macs F12 needs the Fn key as well.
 - **A tab can have several terminals,** in tabs of their own, in a row above them.
 - **An empty tab** becomes a terminal and nothing else, until you open a file in it or drag the terminal lower.
-- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. So do two commands, and Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal (Cmd in place of Ctrl on a Mac). The next terminal opens as high, also after a restart; each computer keeps its own height.
+- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. So do two commands, and Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal. The next terminal opens as high, also after a restart; each computer keeps its own height.
 - **Shift+F10** (on a Mac also Ctrl+R) saves the file of the tab and runs it, with the command that the settings have for its extension.
 - **Shift+F9** runs the text that is selected in the note, or the line that the cursor is in. You stay in the note. When a program has the whole screen, such as an editor or a chat with an AI, the text goes into it without Enter, for you to look at first.
-- **Find in the terminal** with Cmd+F on a Mac and Ctrl+Shift+F elsewhere: Enter goes to older places, Shift+Enter to newer ones, Esc back to the terminal.
+- **Find in the terminal** with Ctrl+Shift+F: Enter goes to older places, Shift+Enter to newer ones, Esc back to the terminal.
 - **A place that a program prints,** such as `src/a.ts:12:5` or `File "a.py", line 3`, is a link when the file is in the vault. It opens above the terminal.
 - **An address of the web that a program prints** opens in your browser with Cmd+click on a Mac and Ctrl+click elsewhere. While the mouse is on it, the terminal says where it goes.
 - **Drop files on a terminal,** from the list of Obsidian or from another program, and their paths are written into the line you type.
@@ -21,14 +21,14 @@ A letter of Korean has the room of two letters of English, and few fonts for a t
 
 | | |
 | --- | --- |
-| One more terminal beside it | Ctrl+Shift+T, or Cmd+T |
-| Close it. The note stays | Ctrl+W, or Cmd+W |
-| The next one, the one before | Ctrl+PageDown, Ctrl+PageUp. On a Mac Cmd+], Cmd+[ |
-| Find | Ctrl+Shift+F. On a Mac Cmd+F |
-| Higher, lower | Ctrl+Shift+Up, Ctrl+Shift+Down. On a Mac Cmd+Shift+Up, Cmd+Shift+Down |
+| One more terminal beside it | Ctrl+Shift+T |
+| Close it. The note stays | Ctrl+Shift+W |
+| The next one, the one before | Ctrl+Shift+PageDown, Ctrl+Shift+PageUp |
+| Find | Ctrl+Shift+F |
+| Higher, lower | Ctrl+Shift+Up, Ctrl+Shift+Down |
 | Hide it | Alt+F12 |
 
-All other keys go to the shell and not to Obsidian, except Ctrl+Tab, which goes to the next tab of Obsidian, and those with Cmd on a Mac. With one terminal only, the keys of the next one and the one before go to Obsidian, too. A program that has the whole screen, such as vim, gets Ctrl+W. In a shell, Ctrl+W otherwise deletes a word: take it out of the settings to have that back. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
+The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, and its terminals with it. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
 
 Every key can be changed in the settings of the plugin. Or give its commands keys of your own under **Settings → Hotkeys**, as with any command: the same key then works in the note and in the terminal, at once, so that one key shows the terminal and hides it. Keys that you give there to other commands stay with the shell. The settings of the plugin say which of its commands have keys there.
 

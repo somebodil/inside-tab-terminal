@@ -18,6 +18,8 @@ test('a key press is one of a list, with these modifiers and no others', () => {
 
 test('a key is the same one with Korean input, and however it is written', () => {
 	assert.ok(isOneOf(press('ㅈ', 'KeyW', { ctrlKey: true }), 'Ctrl+W'));
+	assert.ok(isOneOf(press('ㅉ', 'KeyW', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+W'));
+	assert.ok(isOneOf(press('w', 'KeyW', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+W'));
 	assert.ok(isOneOf(press('t', 'KeyT', { metaKey: true }), 'command + t'.replaceAll(' ', '')));
 	assert.ok(isOneOf(press('T', 'KeyT', { ctrlKey: true, shiftKey: true }), ' shift+control+t '));
 	assert.ok(isOneOf(press('}', 'BracketRight', { metaKey: true, shiftKey: true }), 'Cmd+Shift+]'));

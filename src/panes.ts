@@ -27,6 +27,10 @@ export interface PanesHost {
 // `$SHELL` is the shell that one logs in with.
 export const DEFAULT_SHELLS = { mac: '$SHELL -l', windows: 'powershell.exe -NoLogo', linux: 'bash' };
 
+// The keys that go from tab to tab in Obsidian. On a Mac it has none with PageDown,
+// so there they are the shell's: vim goes from tab to tab with them.
+const TAB_KEYS = SYSTEM === 'mac' ? 'Ctrl+Tab, Ctrl+Shift+Tab' : 'Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageDown, Ctrl+PageUp';
+
 // Where the height is kept.
 const HEIGHT = 'inside-tab-terminal-height';
 
@@ -268,8 +272,8 @@ export class Panes extends Component implements SessionHost, PaneHost {
 			pane.find.open(pane.session);
 			return false;
 		}
-		// In vim, Ctrl+W goes from window to window.
-		if (isOneOf(evt, closeKeys) && (evt.metaKey || !pane.session.fullScreen())) {
+		// Programs have keys with Ctrl alone: in vim, Ctrl+W goes from window to window.
+		if (isOneOf(evt, closeKeys) && (evt.metaKey || evt.shiftKey || !pane.session.fullScreen())) {
 			if (!evt.repeat) this.done(pane.session);
 			return false;
 		}
@@ -278,15 +282,18 @@ export class Panes extends Component implements SessionHost, PaneHost {
 			pane.resize(by);
 			return false;
 		}
-		if (isOneOf(evt, nextKeys) && pane.step(1)) return false;
-		if (isOneOf(evt, previousKeys) && pane.step(-1)) return false;
-		// No shell has keys with Cmd, nor Ctrl+Tab. With one terminal only, those
-		// of the next one are for the tabs of Obsidian, which may have them, too.
+		for (const [keys, by] of [[nextKeys, 1], [previousKeys, -1]] as const) {
+			if (!isOneOf(evt, keys)) continue;
+			pane.step(by);
+			return false;
+		}
+		// No shell has keys with Cmd, and those that go from tab to tab are for the
+		// tabs of Obsidian, however many terminals there are.
 		// What this plugin does by a key of Obsidian's settings, it does here, too.
-		const obsidians = [toggleKeys, nextKeys, previousKeys].some((keys) => isOneOf(evt, keys))
+		const obsidians = isOneOf(evt, toggleKeys)
 			|| this.host.commands.some(({ id }) => isHotkey(evt, press.vkey, hotkeysOf(this.app, id), SYSTEM === 'mac'))
 			|| (SYSTEM === 'mac' && evt.metaKey)
-			|| (evt.ctrlKey && evt.key === 'Tab');
+			|| isOneOf(evt, TAB_KEYS);
 		if (!obsidians) return true;
 		this.withoutEditor();
 		return undefined;

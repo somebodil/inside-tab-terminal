@@ -127,14 +127,13 @@ export class Pane {
 		this.find.use(session);
 	}
 
-	/** Goes to the next terminal or the one before, round and round; false when there is only one. */
-	step(by: 1 | -1): boolean {
+	/** Goes to the next terminal or the one before, round and round. */
+	step(by: 1 | -1): void {
 		const { length } = this.tabs;
-		if (length < 2 || !this.current) return false;
+		if (length < 2 || !this.current) return;
 		const { session } = this.tabs[(this.tabs.indexOf(this.current) + by + length) % length];
 		this.select(session);
 		session.focus();
-		return true;
 	}
 
 	/** Ends one of several terminals; when it was the one that is seen, that is the one beside it then. */

@@ -25,9 +25,9 @@ const shell = (key: keyof Settings, system: string, original: string): SettingDe
 const KEYS = [
 	text('toggleKeys', 'Show or hide the terminal', 'In a note and in a terminal. Keys are written as Ctrl+Shift+T, with Ctrl, Alt, Shift and Cmd. Separate several with commas.'),
 	text('newKeys', 'In a terminal: one more beside it', 'Empty to leave the key to the shell.'),
-	text('closeKeys', 'In a terminal: close it', 'Empty to leave the key to the shell. A program that has the whole screen, such as vim, still gets those with Ctrl.'),
-	text('nextKeys', 'In a terminal: the next one', 'With one terminal only, the key goes to Obsidian.'),
-	text('previousKeys', 'In a terminal: the one before', 'With one terminal only, the key goes to Obsidian.'),
+	text('closeKeys', 'In a terminal: close it', 'Empty to leave the key to the shell. A program that has the whole screen, such as vim, still gets a key with Ctrl alone.'),
+	text('nextKeys', 'In a terminal: the next one', 'On Windows and Linux, Ctrl+PageDown goes to the next tab of Obsidian.'),
+	text('previousKeys', 'In a terminal: the one before', 'On Windows and Linux, Ctrl+PageUp goes to the tab of Obsidian before.'),
 	text('higherKeys', 'In a terminal: make it higher', 'The line above it can also be dragged.'),
 	text('lowerKeys', 'In a terminal: make it lower', 'The line above it can also be dragged.'),
 	text('findKeys', 'In a terminal: find', 'Empty to leave the key to the shell.'),
