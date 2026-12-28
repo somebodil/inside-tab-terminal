@@ -57,20 +57,24 @@ export function startOf(command: string, system: System, columns: number, rows: 
 	// ended, and then `cat` still waits: the end of the input ends it. That is
 	// also all that is heard of an Obsidian that was killed, and hangs up
 	// everything here: by itself `script` would stay, and the shell with it.
-	const input = '{ cat; kill -HUP 0; }';
+	const input = (first = '') => `{ cat; ${first}kill -HUP 0; }`;
 	if (system === 'mac') {
 		return {
 			program: '/bin/sh',
-			args: ['-c', `${input} | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${TELL('exit', '$?')}; }`, `${size}; ${TELL('tty', '$(tty)')}; exec ${command}`],
+			args: ['-c', `${input()} | { /usr/bin/script -q /dev/null /bin/sh -c "$0"; ${TELL('exit', '$?')}; }`, `${size}; ${TELL('tty', '$(tty)')}; exec ${command}`],
 			env: own,
 		};
 	}
 	// This `script` runs its command with $SHELL, and turns the echo off when
 	// its own input is no terminal.
+	// Hung up itself, it does not pass that on: depending on its version it
+	// stays, or kills the shell and leaves what runs in the background. So the
+	// session of the shell is hung up before it.
+	const session = 'pgrep -g 0 -x script | xargs -r pgrep -P | xargs -r pkill -HUP -s; ';
 	const inner = `${size} echo; ${TELL('tty', '$(tty)')}; SHELL=${quoted(env.SHELL ?? '/bin/sh')}; export SHELL; exec ${command}`;
 	return {
 		program: '/bin/sh',
-		args: ['-c', `${input} | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${TELL('exit', '$?')}; }`, inner],
+		args: ['-c', `${input(session)} | { SHELL=/bin/sh script -qefc "$0" /dev/null; ${TELL('exit', '$?')}; }`, inner],
 		env: own,
 	};
 }
