@@ -16,21 +16,18 @@
 	display: none;
 }
 
-/* A tab without a file is the terminal alone. */
-.workspace-leaf-content[data-type="empty"]:has(~ .inside-tab-terminal:not(.is-hidden)) {
+/* A tab without a file is the terminal alone, until one gives it a height. */
+.workspace-leaf-content[data-type="empty"]:has(~ .inside-tab-terminal:not(.is-hidden, .is-sized)) {
 	display: none;
 }
 
-.workspace-leaf-content[data-type="empty"] ~ .inside-tab-terminal {
+.workspace-leaf-content[data-type="empty"] ~ .inside-tab-terminal:not(.is-sized) {
 	flex: 1;
 	border-top: none;
 }
 
-.workspace-leaf-content[data-type="empty"] ~ .inside-tab-terminal > .inside-tab-terminal-grip {
-	display: none;
-}
-
-/* Over the line between the two, wide enough for a mouse. */
+/* Over the line between the two, wide enough for a mouse. A finger drags it, and
+   does not scroll. */
 .inside-tab-terminal-grip {
 	position: absolute;
 	z-index: 10;
@@ -39,20 +36,51 @@
 	left: 0;
 	height: 8px;
 	cursor: row-resize;
+	touch-action: none;
 }
 
+/* Wide enough for a finger, and most of it above the tabs of the terminals. */
+@media (any-pointer: coarse) {
+	.inside-tab-terminal-grip {
+		top: -14px;
+		height: 20px;
+	}
+}
+
+/* The line, and on it a handle that is always seen. */
+
+.inside-tab-terminal-grip::before,
 .inside-tab-terminal-grip::after {
 	position: absolute;
-	top: 2px;
-	right: 0;
-	left: 0;
-	height: 3px;
+	bottom: 3px;
 	content: "";
 }
 
+.inside-tab-terminal-grip::before {
+	right: 0;
+	left: 0;
+	height: 3px;
+}
+
+.inside-tab-terminal-grip::after {
+	left: calc(50% - 20px);
+	width: 40px;
+	height: 4px;
+	border-radius: 2px;
+	background-color: var(--text-faint);
+}
+
+.inside-tab-terminal-grip:hover::before,
 .inside-tab-terminal-grip:hover::after,
-.inside-tab-terminal-grip:active::after {
+.is-dragged > .inside-tab-terminal-grip::before,
+.is-dragged > .inside-tab-terminal-grip::after {
 	background-color: var(--interactive-accent);
+}
+
+/* At the top of the tab there is nothing above it. */
+.workspace-leaf-content[data-type="empty"] ~ .inside-tab-terminal:not(.is-sized) > .inside-tab-terminal-grip {
+	top: 0;
+	height: 8px;
 }
 
 .inside-tab-terminal-bar {
@@ -71,6 +99,9 @@
 	min-width: 70px;
 	overflow-x: auto;
 	scrollbar-width: none;
+	/* The room beside the tabs drags the line, too. */
+	cursor: row-resize;
+	touch-action: pan-x;
 }
 
 .inside-tab-terminal-tab {

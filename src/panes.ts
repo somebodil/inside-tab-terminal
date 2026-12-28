@@ -1,12 +1,14 @@
 // The terminals of the plugin: a tab of Obsidian has its own, one or more, and
 // they go with it.
 import { Component, FileSystemAdapter, FileView, MarkdownView, Notice, Scope, TFile, normalizePath } from 'obsidian';
-import type { App, WorkspaceLeaf } from 'obsidian';
+import type { App, KeymapContext, WorkspaceLeaf } from 'obsidian';
 import { EditorView } from '@codemirror/view';
 import { chosenIn, editorIn } from './chosen';
 import { bringsFiles, pathsOf } from './dropped';
 import { dropHangul } from './fonts';
-import { isOneOf } from './keys';
+import { hotkeysOf } from './hotkeys';
+import type { PluginCommand } from './hotkeys';
+import { isHotkey, isOneOf } from './keys';
 import { Pane } from './pane';
 import type { PaneHost } from './pane';
 import { runLine, shellWord } from './shell';
@@ -18,11 +20,15 @@ import type { Settings } from './settings';
 export interface PanesHost {
 	readonly app: App;
 	readonly settings: Settings;
+	readonly commands: readonly PluginCommand[];
 }
 
 // An app of the Mac has a short PATH, in which `bash` is the old one of macOS:
 // `$SHELL` is the shell that one logs in with.
 export const DEFAULT_SHELLS = { mac: '$SHELL -l', windows: 'powershell.exe -NoLogo', linux: 'bash' };
+
+// Where the height is kept.
+const HEIGHT = 'inside-tab-terminal-height';
 
 export class Panes extends Component implements SessionHost, PaneHost {
 	private readonly host: PanesHost;
@@ -33,8 +39,10 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private readonly scope: Scope;
 	// The tab that Obsidian told last to be the active one.
 	private active: WorkspaceLeaf | null = null;
-	// The part of its tab that a terminal takes when it opens, in percent.
-	private height = 35;
+	// The part of its tab that a terminal takes when it opens, in percent: the
+	// one that was chosen last. It is of this computer and its screen, so it is
+	// not among the settings, which may be synced.
+	private height: number;
 
 	constructor(host: PanesHost) {
 		super();
@@ -43,7 +51,9 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const { adapter } = this.app.vault;
 		this.base = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '/';
 		this.scope = new Scope(this.app.scope);
-		this.scope.register(null, null, (evt) => this.pressed(evt));
+		this.scope.register(null, null, (evt, press) => this.pressed(evt, press));
+		const height: unknown = this.app.loadLocalStorage(HEIGHT);
+		this.height = typeof height === 'number' ? height : 35;
 	}
 
 	override onload(): void {
@@ -105,12 +115,19 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (pane?.shown && pane.session) pane.find.open(pane.session);
 	}
 
+	/** Makes the terminals of the tab higher (1) or lower (-1), when they are seen. */
+	resize(by: 1 | -1): void {
+		const leaf = this.app.workspace.getMostRecentLeaf(), pane = leaf && this.panes.get(leaf);
+		if (pane?.shown) pane.resize(by);
+	}
+
 	more(pane: Pane): void {
 		void this.show(pane.leaf, true);
 	}
 
 	sized(height: number): void {
 		this.height = height;
+		this.app.saveLocalStorage(HEIGHT, height);
 	}
 
 	/** Runs the file of a tab in its terminal; false when the settings have no command for its extension. */
@@ -239,10 +256,10 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	}
 
 	/** What a key does in a terminal: false when it is done, true for the shell, and nothing for Obsidian. */
-	private pressed(evt: KeyboardEvent): boolean | undefined {
+	private pressed(evt: KeyboardEvent, press: KeymapContext): boolean | undefined {
 		const pane = this.focused();
 		if (!pane?.session) return undefined;
-		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, toggleKeys } = this.host.settings;
+		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, higherKeys, lowerKeys, toggleKeys } = this.host.settings;
 		if (isOneOf(evt, newKeys)) {
 			if (!evt.repeat) this.more(pane);
 			return false;
@@ -256,11 +273,20 @@ export class Panes extends Component implements SessionHost, PaneHost {
 			if (!evt.repeat) this.done(pane.session);
 			return false;
 		}
+		for (const [keys, by] of [[higherKeys, 1], [lowerKeys, -1]] as const) {
+			if (!isOneOf(evt, keys)) continue;
+			pane.resize(by);
+			return false;
+		}
 		if (isOneOf(evt, nextKeys) && pane.step(1)) return false;
 		if (isOneOf(evt, previousKeys) && pane.step(-1)) return false;
 		// No shell has keys with Cmd, nor Ctrl+Tab. With one terminal only, those
 		// of the next one are for the tabs of Obsidian, which may have them, too.
-		const obsidians = [toggleKeys, nextKeys, previousKeys].some((keys) => isOneOf(evt, keys)) || (SYSTEM === 'mac' && evt.metaKey) || (evt.ctrlKey && evt.key === 'Tab');
+		// What this plugin does by a key of Obsidian's settings, it does here, too.
+		const obsidians = [toggleKeys, nextKeys, previousKeys].some((keys) => isOneOf(evt, keys))
+			|| this.host.commands.some(({ id }) => isHotkey(evt, press.vkey, hotkeysOf(this.app, id), SYSTEM === 'mac'))
+			|| (SYSTEM === 'mac' && evt.metaKey)
+			|| (evt.ctrlKey && evt.key === 'Tab');
 		if (!obsidians) return true;
 		this.withoutEditor();
 		return undefined;
@@ -307,7 +333,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private close(pane: Pane): void {
 		this.panes.delete(pane.leaf);
 		// What is taken out of the page does not always tell that it lost the focus.
-		if (pane.hasFocus()) this.app.keymap.popScope(this.scope);
+		if (!this.focused()) this.app.keymap.popScope(this.scope);
 		pane.close();
 	}
 

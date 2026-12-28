@@ -19,6 +19,8 @@ export interface Settings {
 	closeKeys: string;
 	nextKeys: string;
 	previousKeys: string;
+	higherKeys: string;
+	lowerKeys: string;
 	findKeys: string;
 	runKeys: string;
 	runTextKeys: string;
@@ -49,6 +51,8 @@ export const DEFAULT_SETTINGS: Settings = {
 	closeKeys: 'Ctrl+W, Cmd+W',
 	nextKeys: Platform.isMacOS ? 'Cmd+]' : 'Ctrl+PageDown',
 	previousKeys: Platform.isMacOS ? 'Cmd+[' : 'Ctrl+PageUp',
+	higherKeys: Platform.isMacOS ? 'Cmd+Shift+Up' : 'Ctrl+Shift+Up',
+	lowerKeys: Platform.isMacOS ? 'Cmd+Shift+Down' : 'Ctrl+Shift+Down',
 	// Elsewhere Ctrl+F is a key of the shell.
 	findKeys: Platform.isMacOS ? 'Cmd+F' : 'Ctrl+Shift+F',
 	// Elsewhere Ctrl+R is a key of many an editor.

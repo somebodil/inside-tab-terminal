@@ -15,12 +15,13 @@ write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, PageUp: 33, PageDown: 34, "[": 219, "]": 221 };
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, "[": 219, "]": 221 };
 const FIND = MAC ? ["f", ["Meta"]] : ["f", ["Ctrl", "Shift"]], HELD = MAC ? 4 : 2;
 const NEXT = MAC ? ["]", ["Meta"]] : ["PageDown", ["Ctrl"]], PREVIOUS = MAC ? ["[", ["Meta"]] : ["PageUp", ["Ctrl"]];
-const press = async (page, key, mods = []) => {
+// The key as it types; `code` for one that types something else than what is printed on it
+const press = async (page, key, mods = [], code = null) => {
   const modifiers = mods.reduce((sum, mod) => sum | { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 }[mod], 0);
-  const event = { key, code: { "[": "BracketLeft", "]": "BracketRight" }[key] ?? (key.length === 1 ? `Key${key.toUpperCase()}` : key), windowsVirtualKeyCode: CODES[key] ?? key.toUpperCase().charCodeAt(0), modifiers };
+  const event = { key, code: code ?? { "[": "BracketLeft", "]": "BracketRight" }[key] ?? (key.length === 1 ? `Key${key.toUpperCase()}` : key), windowsVirtualKeyCode: CODES[key] ?? (code?.at(-1) ?? key.toUpperCase()).charCodeAt(0), modifiers };
   const text = key === "Enter" ? "\r" : "";
   await page.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, text });
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
@@ -150,17 +151,167 @@ const shell = async () => {
   await press(page, "F12", ["Alt"]);
   const again = await shows(/\nstopped/), shown = await state();
   check("Alt+F12 shows the same shell again, with what it had", shown.shown && shown.inTerminal && !again.missing, { shown, again });
+};
 
-  // Dragged by the line above it
-  const grip = await page.eval(`(() => { const r = document.querySelector(".inside-tab-terminal-grip").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + 4 }; })()`);
-  await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...grip, button: "left", clickCount: 1 });
-  for (const by of [60, 120, 180]) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: grip.x, y: grip.y - by, button: "left", buttons: 1 });
-  await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: grip.x, y: grip.y - 180, button: "left", clickCount: 1 });
-  await sleep(500);
+// Drags from a point by so many dots downwards, in steps, with a mouse, a pen or a finger
+const drag = async (from, by, pointer = "mouse") => {
+  const steps = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ x: from.x, y: from.y + by * i / 8 }));
+  if (pointer === "touch") {
+    const touch = (type, at) => page.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await touch("touchStart", from);
+    for (const at of steps) { await touch("touchMove", at); await sleep(16); }
+    await touch("touchEnd");
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  } else {
+    const send = (type, at, buttons) => page.send("Input.dispatchMouseEvent", { type, ...at, button: type === "mouseMoved" && !buttons ? "none" : "left", buttons, clickCount: 1, pointerType: pointer });
+    await send("mouseMoved", from, 0);
+    await send("mousePressed", from, 1);
+    for (const at of steps) { await send("mouseMoved", at, 1); await sleep(16); }
+    await send("mouseReleased", steps.at(-1), 0);
+  }
+  await sleep(300);
+};
+// Where one can drag: on the line, and in the room beside the tabs; the whole is the height of the tab of Obsidian
+const holds = () => page.eval(`(() => {
+  const { el } = ${PANE}, line = el.getBoundingClientRect(), strip = el.querySelector(".inside-tab-terminal-tabs").getBoundingClientRect(), grip = el.querySelector(".inside-tab-terminal-grip");
+  return { line: { x: line.x + line.width / 3, y: line.y }, beside: { x: strip.right - 20, y: strip.y + strip.height / 2 }, tab: { x: strip.x + 25, y: strip.y + strip.height / 2 }, whole: el.parentElement.getBoundingClientRect().height, handle: getComputedStyle(grip, "::after").backgroundColor };
+})()`);
+
+const height = async () => {
+  await open("a.md");
+  await focusTerminal();
+  const { line, whole, handle } = await holds(), size = await screen();
+  check("the line has a handle that is seen before the mouse comes to it", handle !== "rgba(0, 0, 0, 0)", handle);
+  await drag(line, -0.25 * whole);
   await enter(WINDOWS ? "cls; $Host.UI.RawUI.WindowSize.Height" : "clear; stty size");
   await sleep(600);
   const taller = await screen(), dragged = await state();
-  check("dragged higher it has more rows, the shell knows, and the focus stays", dragged.part > 0.5 && dragged.inTerminal && taller.rows > size.rows && new RegExp(`(^|\n)${taller.rows}\\b`).test(taller.text), { dragged, taller });
+  check("dragged higher it has more rows, the shell knows, and the focus stays", Math.abs(dragged.part - 0.6) < 0.02 && dragged.inTerminal && taller.rows > size.rows && new RegExp(`(^|\n)${taller.rows}\\b`).test(taller.text), { dragged, taller });
+  for (const pointer of ["touch", "pen"]) {
+    await drag((await holds()).line, 0.2 * whole, pointer);
+    const lower = (await state()).part;
+    await drag((await holds()).line, -0.2 * whole, pointer);
+    const higher = (await state()).part;
+    check(`a ${pointer === "touch" ? "finger" : "pen"} drags the line, too`, Math.abs(lower - 0.4) < 0.03 && Math.abs(higher - 0.6) < 0.03, { lower, higher });
+  }
+  await drag((await holds()).beside, 0.2 * whole);
+  const beside = await state();
+  await drag((await holds()).beside, -0.1 * whole, "touch");
+  const finger = await state();
+  await drag((await holds()).tab, -0.2 * whole);
+  const tab = await state();
+  check("so does the room beside the tabs of the terminals, and a tab does not", Math.abs(beside.part - 0.4) < 0.02 && beside.inTerminal && Math.abs(finger.part - 0.5) < 0.03 && tab.part === finger.part, { beside, finger, tab });
+  const UP = ["ArrowUp", [MAC ? "Meta" : "Ctrl", "Shift"]], DOWN = ["ArrowDown", UP[1]];
+  await press(page, ...UP);
+  const up = await state();
+  await press(page, ...DOWN);
+  await press(page, ...DOWN);
+  const down = await state();
+  await page.eval(`app.commands.executeCommandById("${ID}:higher")`);
+  await sleep(300);
+  const command = await state();
+  check("keys and commands make it higher and lower, too", [[up, 0.1], [down, -0.1], [command, 0]].every(([s, by]) => Math.abs(s.part - finger.part - by) < 0.01) && down.inTerminal, { up, down, command });
+  await drag((await holds()).line, -whole);
+  const most = await state();
+  await drag((await holds()).line, 2 * whole);
+  const least = await state(), { line: low } = await holds();
+  // From there, no part of the way is lost
+  await drag(low, -0.2 * whole);
+  const again = await state();
+  check("the note keeps a part, and so does the terminal", Math.abs(most.part - 0.9) < 0.01 && least.part > 0.09 && least.part * whole >= 109 && Math.abs(again.part - least.part - 0.2) < 0.02, { most, least, again });
+  await page.screenshot(join(work, "height.png"));
+
+  // The next one, also after Obsidian was closed, and one in an empty tab
+  await open("b.md", true);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  const next = await state(), kept = await page.eval(`app.loadLocalStorage("${ID}-height")`);
+  check("the next terminal opens as high, and the height is kept for the next start", Math.abs(next.part - again.part) < 0.01 && Math.abs(kept / 100 - again.part) < 0.01, { again, next, kept });
+  await press(page, "w", ["Ctrl"]);
+  await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); app.workspace.setActiveLeaf(app.workspace.getLeaf("tab"), { focus: true }); return true; })()`);
+  await sleep(300);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  const alone = await state(), { line: top } = await holds();
+  await drag({ x: top.x, y: top.y + 4 }, 0.5 * whole);
+  const half = await state();
+  await page.screenshot(join(work, "empty.png"));
+  await drag((await holds()).line, -0.6 * whole);
+  const full = await state();
+  check("in an empty tab it has all of it, and can be dragged lower and back", alone.part > 0.95 && Math.abs(half.part - 0.5) < 0.03 && full.part > 0.95, { alone, half, full });
+  await press(page, "w", ["Ctrl"]);
+
+  // A window of its own
+  const parts = await page.eval(`(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), leaf = app.workspace.openPopoutLeaf();
+    // Out of the way as well
+    if (${process.platform !== "linux"}) for (const win of require("electron").remote.BrowserWindow.getAllWindows()) { win.setOpacity(0); win.setIgnoreMouseEvents(true); }
+    await leaf.openFile(app.vault.getAbstractFileByPath("b.md"));
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    leaf.view.containerEl.win.focus();
+    await sleep(500);
+    const there = activeDocument === leaf.view.containerEl.doc;
+    await app.plugins.plugins["${ID}"].panes.toggle();
+    await sleep(500);
+    const pane = ${PANES}.panes.get(leaf), grip = pane.el.querySelector(".inside-tab-terminal-grip"), win = pane.el.win, parent = pane.el.parentElement;
+    const part = () => pane.el.getBoundingClientRect().height / parent.getBoundingClientRect().height, before = part(), { x, y, width } = grip.getBoundingClientRect();
+    const under = pane.el.doc.elementFromPoint(x + width / 3, y + 4) === grip;
+    // No pointer of the test comes into another window, so there is none to capture
+    grip.setPointerCapture = () => {}; grip.hasPointerCapture = () => true;
+    const send = (type, by) => grip.dispatchEvent(new win.PointerEvent(type, { clientX: x, clientY: y + 4 + by, bubbles: true, pointerId: 1 }));
+    send("pointerdown", 0); send("pointermove", 60); send("lostpointercapture", 60);
+    const after = part();
+    leaf.detach();
+    await sleep(300);
+    return { before, after, under, there };
+  })()`);
+  check("in a window of its own the line is there to drag, too", parts.there && parts.under && parts.after < parts.before - 0.02, parts);
+  await open("a.md");
+  await focusTerminal();
+};
+
+// The keys that one gives the commands in the settings of Obsidian
+const hotkeys = async () => {
+  const give = (command, ...keys) => page.eval(`(() => { app.hotkeyManager.setHotkeys("${command}", ${JSON.stringify(keys)}); return true; })()`);
+  const took = async (...key) => { const before = await state(); await press(page, ...key); const after = await state(); return { before, after, hid: before.shown && !after.shown && after.inNote, showed: !before.shown && after.shown && after.inTerminal }; };
+  await open("a.md");
+  await focusTerminal();
+  await give(`${ID}:toggle`, { modifiers: ["Mod", "Shift"], key: "K" });
+  const MOD = [MAC ? "Meta" : "Ctrl", "Shift"];
+  const hid = await took("K", MOD), showed = await took("K", MOD);
+  check("a key given to the command under Hotkeys hides the terminal from within, and shows it from the note", hid.hid && showed.showed, { hid, showed });
+  const korean = await took("ㅏ", MOD, "KeyK"), back = await took("ㅏ", MOD, "KeyK");
+  check("also while one writes Korean", korean.hid && back.showed, { korean, back });
+  await give(`${ID}:toggle`, { modifiers: ["Alt"], key: "J" }, { modifiers: [], key: "F8" });
+  const old = await took("K", MOD), other = await took("j", ["Alt"]), second = await took("F8");
+  check("another one works at once, two as well, and the one before no more", old.after.shown && old.after.inTerminal && other.hid && second.showed, { old, other, second });
+  const own = await took("F12", ["Alt"]), again = await took("F12", ["Alt"]);
+  check("and that of the settings still does", own.hid && again.showed, { own, again });
+  // For Obsidian, a key of the shell: it stays one
+  await give("command-palette:open", { modifiers: ["Ctrl"], key: "R" });
+  await press(page, "r", ["Ctrl"]);
+  const shell = await state();
+  await press(page, "c", ["Ctrl"]);
+  check("a key given to another command stays with the shell", !shell.prompt && shell.inTerminal, shell);
+  await give(`${ID}:new`, { modifiers: ["Alt"], key: "N" });
+  await give(`${ID}:find`, { modifiers: ["Alt"], key: "G" });
+  await press(page, "n", ["Alt"]);
+  await shows(PROMPT);
+  const two = await state();
+  await press(page, "g", ["Alt"]);
+  const field = await finding();
+  await press(page, "Escape");
+  check("the other commands of the plugin have theirs in the terminal, too", two.names.length === 2 && two.inTerminal && field.inField, { two, field });
+  await press(page, "w", ["Ctrl"]);
+  const said = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const said = document.querySelector(".modal.mod-settings .vertical-tab-content .setting-item:not(.setting-item-heading) .setting-item-description").textContent; app.setting.close(); return said; })()`);
+  check("the settings of the plugin say which keys Hotkeys has", said.includes("Alt+J, F8 (Show or hide the terminal); Alt+N (New terminal)"), said);
+  // A version of Obsidian that keeps them in another way
+  await page.eval(`(() => { app.hotkeyManager.getHotkeys = undefined; return true; })()`);
+  await focusTerminal();
+  const without = await took("F12", ["Alt"]), shown = await took("F12", ["Alt"]);
+  await page.eval(`(() => { delete app.hotkeyManager.getHotkeys; for (const id of ["${ID}:toggle", "${ID}:new", "${ID}:find", "command-palette:open"]) app.hotkeyManager.removeHotkeys(id); return true; })()`);
+  check("without them the keys of the settings work all the same", without.hid && shown.showed, { without, shown });
 };
 
 const several = async () => {
@@ -498,7 +649,7 @@ const widths = async () => {
 
 const look = async () => {
   const rows = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const box = document.querySelector(".modal.mod-settings .vertical-tab-content"); const out = [...box.querySelectorAll(".setting-item:not(.setting-item-heading)")].map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector("input, select, textarea")?.value]); app.setting.close(); return out; })()`);
-  check("the settings show what is set", rows.length === 15 && rows[0][1] === "Alt+F12" && rows.every(([, value]) => value !== undefined), rows);
+  check("the settings show what is set", rows.length === 18 && rows[1][1] === "Alt+F12" && rows.slice(1).every(([, value]) => value !== undefined), rows);
   await focusTerminal();
   await settings({ fontSize: 20, toggleKeys: "F9" });
   const larger = await screen();
@@ -549,7 +700,7 @@ try {
   const on = await ready(page);
   check("the plugin runs", on.includes(ID), on);
   await shell();
-  const parts = { several, files, find, links, chosen, drops, widths, look };
+  const parts = { height, hotkeys, several, files, find, links, chosen, drops, widths, look };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
   const errors = await page.eval(`window.__errors`);
   check("no error on the page", errors.length === 0, errors);

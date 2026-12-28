@@ -3,12 +3,14 @@ import type { WorkspaceLeaf } from 'obsidian';
 import { FindBar } from './find-bar';
 import type { Session } from './session';
 
-// The part of its tab that a pane may take, in percent.
+// The part of its tab that a pane may take below what the tab shows, in percent.
 const LEAST = 10, MOST = 90;
+// By how much a key makes it higher or lower.
+const STEP = 10;
 
 /** What a pane asks of the plugin. */
 export interface PaneHost {
-	/** The height that the pane is dragged to, in percent. */
+	/** The height that the pane was given, in percent. */
 	sized(height: number): void;
 	/** One more terminal is asked for. */
 	more(pane: Pane): void;
@@ -33,6 +35,7 @@ export class Pane {
 	private readonly host: PaneHost;
 	private readonly tabs: Tab[] = [];
 	private current: Tab | undefined;
+	private height = 0;
 	private readonly strip: HTMLElement;
 	private readonly plus: HTMLElement;
 	private readonly screens: HTMLElement;
@@ -42,12 +45,12 @@ export class Pane {
 		this.leaf = leaf;
 		this.host = host;
 		this.setHeight(height);
-		this.addGrip();
+		this.dragBy(this.el.createDiv({ cls: 'inside-tab-terminal-grip' }));
 		const bar = this.el.createDiv({ cls: 'inside-tab-terminal-bar' });
 		this.strip = bar.createDiv({ cls: 'inside-tab-terminal-tabs' });
 		bar.append(this.find.el);
-		// The focus stays where it is, until a tab gives it to its terminal.
-		this.strip.addEventListener('mousedown', (evt) => evt.preventDefault());
+		// The line is thin: the room beside the tabs is one to drag by as well. A press on a tab leaves the focus where it is, until the tab gives it to its terminal.
+		this.dragBy(this.strip);
 		this.plus = this.strip.createDiv({ cls: 'clickable-icon', attr: { 'aria-label': 'New terminal' } });
 		setIcon(this.plus, 'plus');
 		this.plus.addEventListener('click', () => host.more(this));
@@ -64,9 +67,9 @@ export class Pane {
 		return this.closing.signal;
 	}
 
-	/** Whether one is in it, be it in a terminal or in the field to find words. */
+	/** Whether one is in it, be it in a terminal or in the field to find words. Each window has a place of its own that one was last in. */
 	hasFocus(): boolean {
-		return this.el.contains(this.el.ownerDocument.activeElement);
+		return this.el.doc === activeDocument && this.el.contains(activeDocument.activeElement);
 	}
 
 	/** The terminal that is seen. */
@@ -150,22 +153,54 @@ export class Pane {
 		this.el.remove();
 	}
 
-	private addGrip(): void {
-		const grip = this.el.createDiv({ cls: 'inside-tab-terminal-grip' });
-		grip.addEventListener('pointerdown', (evt) => {
-			evt.preventDefault();
-			grip.setPointerCapture(evt.pointerId);
+	/** Makes it higher (1) or lower (-1) by a step. */
+	resize(by: 1 | -1): void {
+		this.give(this.part + by * STEP);
+		this.host.sized(this.height);
+	}
+
+	/** Makes an element one to drag the pane higher and lower by. What is in it, such as a tab, is not. */
+	private dragBy(el: HTMLElement): void {
+		// Where the drag began, the part of the tab that the pane had there, and what it was given before.
+		let from = 0, part = 0, before = 0;
+		// No text is selected or dragged along, and the focus stays where it is.
+		el.addEventListener('mousedown', (evt) => evt.preventDefault());
+		el.addEventListener('pointerdown', (evt) => {
+			if (evt.target !== el || evt.button !== 0) return;
+			el.setPointerCapture(evt.pointerId);
+			from = evt.clientY;
+			part = this.part;
+			before = this.height;
+			this.el.addClass('is-dragged');
 		});
-		grip.addEventListener('pointermove', (evt) => {
-			if (!grip.hasPointerCapture(evt.pointerId)) return;
-			const { top, height: whole } = this.el.parentElement!.getBoundingClientRect();
-			const height = Math.max(LEAST, Math.min(MOST, 100 - (evt.clientY - top) / whole * 100));
-			this.setHeight(height);
-			this.host.sized(height);
+		el.addEventListener('pointermove', (evt) => {
+			if (el.hasPointerCapture(evt.pointerId) && evt.clientY !== from) this.give(part + (from - evt.clientY) / this.whole * 100);
+		});
+		// However it ends: let go, or taken over by the system.
+		el.addEventListener('lostpointercapture', () => {
+			this.el.removeClass('is-dragged');
+			if (this.height !== before) this.host.sized(this.height);
 		});
 	}
 
+	/** The height of its tab. */
+	private get whole(): number {
+		return this.el.parentElement!.getBoundingClientRect().height;
+	}
+
+	/** The part of its tab that it has now, in percent. */
+	private get part(): number {
+		return this.el.getBoundingClientRect().height / this.whole * 100;
+	}
+
+	/** Gives it a height that one chose. In a tab without a file it has all of the tab until then, and again above the highest one. */
+	private give(height: number): void {
+		this.el.toggleClass('is-sized', height <= MOST);
+		this.setHeight(Math.max(LEAST, Math.min(MOST, height)));
+	}
+
 	private setHeight(height: number): void {
+		this.height = height;
 		this.el.setCssProps({ '--inside-tab-terminal-height': `${height}%` });
 	}
 }

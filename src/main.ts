@@ -1,4 +1,6 @@
 import { FileView, Notice, Plugin, TextFileView } from 'obsidian';
+import type { Command } from 'obsidian';
+import type { PluginCommand } from './hotkeys';
 import { isOneOf } from './keys';
 import { Panes } from './panes';
 import type { PanesHost } from './panes';
@@ -8,21 +10,24 @@ import type { Settings } from './settings';
 
 export default class InsideTabTerminalPlugin extends Plugin implements PanesHost {
 	override settings = DEFAULT_SETTINGS;
+	readonly commands: PluginCommand[] = [];
 	private readonly panes = new Panes(this);
 
 	override async onload(): Promise<void> {
 		await this.readSettings();
 		this.addChild(this.panes);
 		this.addSettingTab(new SettingsPage(this.app, this));
-		this.addCommand({ id: 'toggle', name: 'Show or hide the terminal', callback: () => void this.panes.toggle() });
-		this.addCommand({ id: 'new', name: 'New terminal', callback: () => void this.panes.add() });
-		this.addCommand({
+		this.command({ id: 'toggle', name: 'Show or hide the terminal', callback: () => void this.panes.toggle() });
+		this.command({ id: 'new', name: 'New terminal', callback: () => void this.panes.add() });
+		this.command({
 			id: 'run-file',
 			name: 'Run the file in the terminal',
 			checkCallback: (asking) => asking ? this.fileView() !== null : this.runFile(),
 		});
-		this.addCommand({ id: 'run-text', name: 'Run the selected text or the line in the terminal', callback: () => this.runText() });
-		this.addCommand({ id: 'find', name: 'Find in the terminal', callback: () => this.panes.find() });
+		this.command({ id: 'run-text', name: 'Run the selected text or the line in the terminal', callback: () => this.runText() });
+		this.command({ id: 'find', name: 'Find in the terminal', callback: () => this.panes.find() });
+		this.command({ id: 'higher', name: 'Make the terminal higher', repeatable: true, callback: () => this.panes.resize(1) });
+		this.command({ id: 'lower', name: 'Make the terminal lower', repeatable: true, callback: () => this.panes.resize(-1) });
 		const keys = this.app.scope.register(null, null, (evt) => {
 			if (isOneOf(evt, this.settings.toggleKeys)) void this.panes.toggle();
 			else if (isOneOf(evt, this.settings.runTextKeys)) this.runText();
@@ -42,6 +47,12 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 		this.settings = { ...this.settings, ...changed };
 		this.panes.refresh();
 		return this.saveData(changedOnes(this.settings));
+	}
+
+	private command(command: Command): void {
+		// Obsidian puts the name of the plugin before both.
+		const { name } = command;
+		this.commands.push({ id: this.addCommand(command).id, name });
 	}
 
 	private async readSettings(): Promise<void> {
