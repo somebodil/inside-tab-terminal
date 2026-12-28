@@ -245,6 +245,11 @@ export async function fontOf(page: Document, wanted: string, fontSize: number): 
 	return { fontSize, fontFamily: [...first, families, ...last].join(', '), lineHeight };
 }
 
+/** The fonts of a terminal for what is no emoji: a canvas would take the one for emoji for every sign that it has. */
+export function withoutEmoji(families: string): string {
+	return families.split(', ').filter((family) => !family.includes(`${WIDE}${EMOJI.name}-`)).join(', ');
+}
+
 function pen(): CanvasRenderingContext2D {
 	return createEl('canvas').getContext('2d')!;
 }

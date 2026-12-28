@@ -12,6 +12,7 @@ import { cellsAt, lineAround } from './lines';
 import { placesIn } from './places';
 import { Shell, TOLD } from './shell';
 import type { System } from './shell';
+import { keepApart } from './signs';
 import { urlsIn } from './urls';
 
 export const SYSTEM: System = Platform.isWin ? 'windows' : Platform.isMacOS ? 'mac' : 'linux';
@@ -132,8 +133,12 @@ export class Session {
 		terminal.onData((text) => this.typed(text));
 		terminal.onBinary((text) => this.shell?.type(Uint8Array.from(text, (char) => char.charCodeAt(0))));
 		terminal.onResize(({ cols, rows }) => this.shell?.resize(cols, rows));
-		// On a screen with other dots, a row gets another height in the same room.
 		const screen = this.el.querySelector<HTMLElement>('.xterm-screen')!;
+		keepApart(this.el.querySelector<HTMLElement>('.xterm-rows')!, () => {
+			const { fontFamily, fontSize } = terminal.options;
+			return { cell: parseFloat(screen.style.width) / terminal.cols, font: `${fontFamily} ${fontSize} ${this.el.win.devicePixelRatio}` };
+		});
+		// On a screen with other dots, a row gets another height in the same room.
 		const dots = () => Math.round(parseFloat(screen.style.height) / terminal.rows * this.el.win.devicePixelRatio);
 		let before = dots();
 		terminal.onRender(() => {

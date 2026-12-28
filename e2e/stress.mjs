@@ -147,6 +147,23 @@ const pastes = async () => {
   }
 };
 
+// Screens full of signs that are wider than their cells, each of which has to be fitted
+const crowded = async () => {
+  const took = await page.eval(`(async () => {
+    const { terminal } = ${PANE}.session, out = [], frame = () => new Promise((done) => requestAnimationFrame(done));
+    for (const line of ["Xa".repeat(30), "Ⅷa①b∰c".repeat(10)]) {
+      const start = performance.now();
+      for (let i = 0; i < 60; i++) { terminal.write((line + "\\r\\n").repeat(terminal.rows)); await frame(); }
+      await new Promise((done) => terminal.write("", done));
+      await frame();
+      out.push(Math.round(performance.now() - start));
+    }
+    return out;
+  })()`);
+  check("a screen full of signs that are too wide is drawn about as fast as letters", took[1] < 5 * took[0], took);
+  await type(`${CLEAR}\r`);
+};
+
 // Closed while the shell is still starting, sooner and later
 const hasty = async () => {
   const pids = [];
@@ -273,7 +290,7 @@ try {
   await page.eval(`(async () => { await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); return true; })()`);
   await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
   await until(`${LAST}.trim().length > 1`);
-  const parts = { speed, finding, pouring, pastes, hostile, many, hasty, moved, away };
+  const parts = { speed, finding, pouring, pastes, crowded, hostile, many, hasty, moved, away };
   for (const name of chosen?.split(",") ?? Object.keys(parts)) await parts[name]();
   const shells = await page.eval(`${PANES}.sessions().map((s) => s.shell?.process.pid).filter(Boolean)`);
   // One that is still busy, too

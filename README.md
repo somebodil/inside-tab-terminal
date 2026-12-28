@@ -17,7 +17,7 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 
 It is a real terminal, so `vim`, `top`, `ssh` and the like work, and it keeps the last 10,000 rows of what they print. Korean, Chinese, Japanese and emoji take the room that programs expect. It takes the colors of your theme, light or dark, and its monospace font. When that is a font whose letters are not all of one width, it takes one of the system instead: in a terminal, such letters would stand apart.
 
-A letter of Korean has the room of two letters of English, and few fonts for a terminal have any. Those that the system lends are too narrow for that room, and the words fall apart. The plugin has letters of Korean with it, from D2Coding, and makes them as large as the two cells and the height of a row allow; English stays in your font. Chinese, Japanese, signs as wide as they are, such as 「」, and emoji come from the fonts of the system, made to fill the two cells as well. A font that has these letters in the right width, such as D2Coding for Korean, keeps its own.
+A letter of Korean has the room of two letters of English, and few fonts for a terminal have any. Those that the system lends are too narrow for that room, and the words fall apart. The plugin has letters of Korean with it, from D2Coding, and makes them as large as the two cells and the height of a row allow; English stays in your font. Chinese, Japanese, signs as wide as they are, such as 「」, and emoji come from the fonts of the system, made to fill the two cells as well. A font that has these letters in the right width, such as D2Coding for Korean, keeps its own. A sign of one cell that its font draws wider, such as ✔, ★ or ①, gets smaller where something stands right behind it.
 
 ## Keys in a terminal
 
@@ -71,7 +71,7 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 What is not as it could be:
 
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
-- **On Windows, some signs of one cell run into the next one,** such as ✔, ❤ and ★: the fonts for a terminal there have none, and those that Windows lends are wider. Flags are the letters of the land, as its font for emoji has no flags.
+- **On Windows, flags are the letters of the land,** as its font for emoji has no flags.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.
 - **In some sizes a letter with a mark on top,** such as Å, loses the tip of the mark where the row has a color of its own, up to an eighth of its strokes at 10 pixels on Linux. A higher row would have room for it, and break the lines of frames. The rest of a letter, and `_`, are whole in every size from 10 to 22 pixels.

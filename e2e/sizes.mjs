@@ -474,6 +474,57 @@ all: try {
       check(`emoji fill their two cells in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty, and none is cut off`, wrong.length === 0, wrong);
     }
   }
+  // Signs of one cell that a font has wider stay off what stands behind them, and are as large as they are where nothing does
+  const NARROW = ["✔", "❤", "☀", "★", "Ⅷ", "①", "∰", "㏇"];
+  await metrics(1100, 800, 2);
+  for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Cascadia Mono", "Consolas"]) {
+    if (family && !await has(family)) continue;
+    await settings({ fontFamily: family, fontSize: 14 });
+    if (WINDOWS) await sleep(600);
+    const seen = await page.eval(`(async () => {
+      const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell, out = [];
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      for (const sign of ${JSON.stringify(NARROW)}) for (const [what, text] of [["a letter", sign + "x"], ["itself", sign + sign], ["a color", sign + "\\x1b[41m \\x1b[0m"], ["nothing", sign + " x"]]) {
+        await new Promise((done) => terminal.write("\\x1b[0m\\x1b[2J\\x1b[H\\x1b[?25l" + text, done));
+        await frames();
+        const buffer = terminal.buffer.active;
+        if (buffer.getLine(buffer.viewportY).getCell(0).getWidth() !== 1) continue;
+        // Drawn again by what is no output
+        terminal.select(0, buffer.viewportY + 5, 1); await frames(); terminal.clearSelection(); await frames();
+        const span = session.el.querySelector(".xterm-rows > div > span"), style = getComputedStyle(span), spacing = parseFloat(style.letterSpacing) || 0;
+        const right = [...session.el.querySelector(".xterm-rows > div").children].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+        out.push({ sign, what, size: parseFloat(style.fontSize), over: 100 * -spacing / width, moved: Math.abs(right / width - Math.round(right / width)) });
+      }
+      // Letters whose strokes go over their cells keep their size
+      await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[1;3mfjWQ\\x1b[0;3mfjWQ\\x1b[0;1mfjWQ\\x1b[0mfjWQ한글x", done));
+      await frames();
+      for (const span of session.el.querySelectorAll(".xterm-rows > div:first-child > span")) out.push({ sign: span.textContent, what: "nothing", size: parseFloat(getComputedStyle(span).fontSize), over: 0, moved: 0 });
+      return out;
+    })()`);
+    // The ink itself: how far that of each goes into the next cell, which has a sign of Braille without a dot
+    const clip = await page.eval(`(async () => {
+      const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell;
+      await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + ${JSON.stringify(NARROW)}.map((sign) => sign + "\\u2800").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const { x, y } = session.el.querySelector(".xterm-rows").getBoundingClientRect();
+      return { x, y, width: 2 * width, height: ${NARROW.length} * height, scale: 1 };
+    })()`);
+    const { data } = await page.send("Page.captureScreenshot", { format: "png", clip });
+    const inks = await page.eval(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob()), context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height), row = image.height / ${NARROW.length}, back = [0, 1, 2].map((i) => data[4 * (image.width - 1) + i]);
+      return ${JSON.stringify(NARROW)}.map((sign, i) => {
+        let end = 0;
+        for (let y = Math.round(i * row) + 2; y < Math.round((i + 1) * row) - 2; y++) for (let x = end; x < image.width; x++) if (back.some((v, k) => Math.abs(data[4 * (y * image.width + x) + k] - v) > 60)) end = x + 1;
+        return { sign, into: 100 * (2 * end / image.width - 1) };
+      });
+    })()`);
+    // What has two cells may fill the second one
+    const one = new Set(seen.map(({ sign }) => sign)), far = inks.filter(({ sign, into }) => one.has(sign) && into > 12);
+    check(`and nor does their ink go over it in the font ${family || "of Obsidian"}`, far.length === 0, inks.map(({ sign, into }) => `${sign} ${into.toFixed(0)}`));
+    const wrong = seen.filter(({ what, size, over, moved }) => moved > 0.05 || (what === "nothing" ? size !== 14 : over > 6));
+    check(`signs that are wider than a cell stay off what stands behind them in the font ${family || "of Obsidian"}, ${new Set(seen.filter(({ what, size, over }) => what !== "nothing" && (size !== 14 || over > 6)).map(({ sign }) => sign)).size} of ${NARROW.length}`, wrong.length === 0, wrong.map(({ sign, what, size, over }) => `${sign} before ${what}: ${size.toFixed(1)}, ${over.toFixed(0)}% over`));
+  }
   await settings({ fontFamily: "", fontSize: 14 });
   await mixed();
   // The parts of three syllables, as a Mac writes the names of files
