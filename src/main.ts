@@ -1,0 +1,68 @@
+import { FileView, Notice, Plugin, TextFileView } from 'obsidian';
+import { isOneOf } from './keys';
+import { Panes } from './panes';
+import type { PanesHost } from './panes';
+import { SettingsPage } from './settings-tab';
+import { DEFAULT_SETTINGS, changedOnes } from './settings';
+import type { Settings } from './settings';
+
+export default class InsideTabTerminalPlugin extends Plugin implements PanesHost {
+	override settings = DEFAULT_SETTINGS;
+	private readonly panes = new Panes(this);
+
+	override async onload(): Promise<void> {
+		await this.readSettings();
+		this.addChild(this.panes);
+		this.addSettingTab(new SettingsPage(this.app, this));
+		this.addCommand({ id: 'toggle', name: 'Show or hide the terminal', callback: () => void this.panes.toggle() });
+		this.addCommand({ id: 'new', name: 'New terminal', callback: () => void this.panes.add() });
+		this.addCommand({
+			id: 'run-file',
+			name: 'Run the file in the terminal',
+			checkCallback: (asking) => asking ? this.fileView() !== null : this.runFile(),
+		});
+		const keys = this.app.scope.register(null, null, (evt) => {
+			if (isOneOf(evt, this.settings.toggleKeys)) void this.panes.toggle();
+			else if (!isOneOf(evt, this.settings.runKeys) || !this.runFile()) return undefined;
+			return false;
+		});
+		this.register(() => this.app.scope.unregister(keys));
+	}
+
+	/** Obsidian calls this when sync or another program has written the settings file. */
+	override async onExternalSettingsChange(): Promise<void> {
+		await this.readSettings();
+		this.panes.refresh();
+	}
+
+	changeSettings(changed: Partial<Settings>): Promise<void> {
+		this.settings = { ...this.settings, ...changed };
+		this.panes.refresh();
+		return this.saveData(changedOnes(this.settings));
+	}
+
+	private async readSettings(): Promise<void> {
+		this.settings = { ...DEFAULT_SETTINGS, ...await this.loadData() as Partial<Settings> | null };
+	}
+
+	/** The view of the tab that one works in, if it shows a file. */
+	private fileView(): FileView | null {
+		const view = this.app.workspace.getMostRecentLeaf()?.view;
+		return view instanceof FileView && view.file ? view : null;
+	}
+
+	/** Runs the file of the tab, saved before; false when it shows none. */
+	private runFile(): boolean {
+		const view = this.fileView();
+		if (view) void this.run(view);
+		return view !== null;
+	}
+
+	private async run(view: FileView): Promise<void> {
+		const file = view.file!;
+		if (view instanceof TextFileView) await view.save();
+		if (!await this.panes.runFile(view.leaf, file)) {
+			new Notice(`No command runs a .${file.extension} file. Add one in the settings of ${this.manifest.name}.`);
+		}
+	}
+}

@@ -1,0 +1,10 @@
+{
+  "id": "inside-tab-terminal",
+  "name": "inside-tab-terminal",
+  "version": "0.5.0",
+  "minAppVersion": "1.13.4",
+  "author": "somebodil",
+  "authorUrl": "https://github.com/somebodil",
+  "description": "A terminal inside the tab of a note, below its text. Each tab has its own, and it goes with the tab.",
+  "isDesktopOnly": true
+}

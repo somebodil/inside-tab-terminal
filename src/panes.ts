@@ -1,0 +1,286 @@
+// The terminals of the plugin: a tab of Obsidian has its own, one or more, and
+// they go with it.
+import { Component, FileSystemAdapter, FileView, MarkdownView, Scope, TFile, normalizePath } from 'obsidian';
+import type { App, WorkspaceLeaf } from 'obsidian';
+import { isOneOf } from './keys';
+import { Pane } from './pane';
+import type { PaneHost } from './pane';
+import { runLine, shellWord } from './shell';
+import { SYSTEM, Session } from './session';
+import type { SessionHost } from './session';
+import type { Settings } from './settings';
+
+/** What the terminals ask of the plugin. */
+export interface PanesHost {
+	readonly app: App;
+	readonly settings: Settings;
+}
+
+// An app of the Mac has a short PATH, in which `bash` is the old one of macOS:
+// `$SHELL` is the shell that one logs in with.
+export const DEFAULT_SHELLS = { mac: '$SHELL -l', windows: 'powershell.exe -NoLogo', linux: 'bash' };
+
+export class Panes extends Component implements SessionHost, PaneHost {
+	private readonly host: PanesHost;
+	private readonly app: App;
+	private readonly base: string;
+	private readonly panes = new Map<WorkspaceLeaf, Pane>();
+	// The keys while a terminal has the focus.
+	private readonly scope: Scope;
+	// The tab that Obsidian told last to be the active one.
+	private active: WorkspaceLeaf | null = null;
+	// The part of its tab that a terminal takes when it opens, in percent.
+	private height = 35;
+
+	constructor(host: PanesHost) {
+		super();
+		this.host = host;
+		this.app = host.app;
+		const { adapter } = this.app.vault;
+		this.base = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : '/';
+		this.scope = new Scope(this.app.scope);
+		this.scope.register(null, null, (evt) => this.pressed(evt));
+	}
+
+	override onload(): void {
+		const { workspace } = this.app;
+		this.active = workspace.getMostRecentLeaf();
+		this.registerEvent(workspace.on('layout-change', () => this.settle()));
+		this.registerEvent(workspace.on('active-leaf-change', (leaf) => {
+			this.active = leaf;
+			const pane = leaf && this.panes.get(leaf);
+			if (pane?.shown && pane.hadFocus) pane.session?.focus();
+		}));
+		this.registerEvent(workspace.on('quit', () => this.closeAll()));
+		this.registerEvent(workspace.on('css-change', () => {
+			for (const session of this.sessions()) session.useTheme();
+		}));
+		// A font that a plugin or a theme brings comes after its name.
+		const { fonts } = activeDocument, loaded = () => this.refresh();
+		fonts.addEventListener('loadingdone', loaded);
+		this.register(() => fonts.removeEventListener('loadingdone', loaded));
+	}
+
+	override onunload(): void {
+		this.closeAll();
+	}
+
+	get look(): SessionHost['look'] {
+		return this.host.settings;
+	}
+
+	get command(): string {
+		const { shellMac, shellWindows, shellLinux } = this.host.settings;
+		return { mac: shellMac, windows: shellWindows, linux: shellLinux }[SYSTEM].trim() || DEFAULT_SHELLS[SYSTEM];
+	}
+
+	/** Shows the terminals of the tab and goes to them, or hides them when one has the focus. */
+	async toggle(): Promise<void> {
+		const pane = this.focused();
+		if (pane) {
+			pane.show(false);
+			this.focusNote(pane.leaf);
+			return;
+		}
+		const leaf = this.app.workspace.getMostRecentLeaf();
+		if (leaf) await this.show(leaf);
+	}
+
+	/** One more terminal in the tab. */
+	async add(): Promise<void> {
+		const leaf = this.app.workspace.getMostRecentLeaf();
+		if (leaf) await this.show(leaf, true);
+	}
+
+	more(pane: Pane): void {
+		void this.show(pane.leaf, true);
+	}
+
+	sized(height: number): void {
+		this.height = height;
+	}
+
+	/** Runs the file of a tab in its terminal; false when the settings have no command for its extension. */
+	async runFile(leaf: WorkspaceLeaf, file: TFile): Promise<boolean> {
+		const path = this.system(`${this.base}/${file.path}`);
+		const line = runLine(this.host.settings.runCommands, file.extension || file.name, shellWord(path, this.command));
+		if (line === null) return false;
+		(await this.show(leaf)).run(line);
+		return true;
+	}
+
+	/** Takes over changed settings. */
+	refresh(): void {
+		for (const session of this.sessions()) void session.useFont();
+	}
+
+	done(session: Session): void {
+		const pane = this.of(session);
+		if (!pane) return;
+		const focused = session.hasFocus();
+		if (pane.sessions.length > 1) {
+			pane.remove(session);
+			if (focused) pane.session?.focus();
+			return;
+		}
+		this.close(pane);
+		if (pane.leaf.view.getViewType() === 'empty') pane.leaf.detach();
+		else if (focused) this.focusNote(pane.leaf);
+	}
+
+	opener(session: Session, path: string, folder: string, line: number, column: number): (() => void) | null {
+		const base = this.plain(this.base), printed = this.plain(path);
+		const absolute = /^(?:\/|[A-Za-z]:\/)/.test(printed);
+		// Within the folder that the shell is in, or the one it started from.
+		for (const candidate of absolute ? [printed] : [`${this.plain(folder)}/${printed}`, `${base}/${printed}`]) {
+			const full = withoutDots(candidate);
+			if (!full.toLowerCase().startsWith(`${base.toLowerCase()}/`)) continue;
+			const file = this.app.vault.getAbstractFileByPath(normalizePath(full.slice(base.length + 1)));
+			if (file instanceof TFile) return () => void this.open(session, file, line - 1, Math.max(0, column - 1));
+		}
+		return null;
+	}
+
+	/** Opens a file above the terminal that named it, at a line and a column from 0. */
+	private async open(session: Session, file: TFile, line: number, column: number): Promise<void> {
+		const pane = this.of(session);
+		if (!pane) return;
+		pane.hadFocus = false;
+		await pane.leaf.openFile(file, { active: true, eState: { line, column } });
+		// Obsidian takes a note to the line only.
+		if (pane.leaf.view instanceof MarkdownView) pane.leaf.view.editor.setCursor(line, column);
+		this.focusNote(pane.leaf);
+	}
+
+	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen. */
+	private async show(leaf: WorkspaceLeaf, more = false): Promise<Session> {
+		await leaf.loadIfDeferred();
+		const pane = this.panes.get(leaf) ?? this.make(leaf);
+		pane.show(true);
+		if (more || !pane.session) pane.add(new Session(this, this.folder(leaf)));
+		const session = pane.session!;
+		await session.open();
+		session.fit();
+		session.focus();
+		return session;
+	}
+
+	private make(leaf: WorkspaceLeaf): Pane {
+		const pane = new Pane(leaf, this.height, this);
+		this.panes.set(leaf, pane);
+		pane.attach();
+		const { keymap } = this.app;
+		pane.el.addEventListener('focusin', () => {
+			pane.hadFocus = true;
+			keymap.popScope(this.scope);
+			keymap.pushScope(this.scope);
+		});
+		pane.el.addEventListener('focusout', () => keymap.popScope(this.scope));
+		// The tab, whatever it shows. Obsidian gives the focus to the note of a
+		// tab that one comes to, before it tells that the tab is the active one.
+		pane.el.parentElement?.addEventListener('focusin', (evt) => {
+			if (this.active === leaf && !pane.el.contains(evt.targetNode)) pane.hadFocus = false;
+		}, { signal: pane.closed });
+		return pane;
+	}
+
+	/** What a key does in a terminal: false when it is done, true for the shell, and nothing for Obsidian. */
+	private pressed(evt: KeyboardEvent): boolean | undefined {
+		const pane = this.focused();
+		if (!pane?.session) return undefined;
+		const { newKeys, closeKeys, nextKeys, previousKeys, toggleKeys } = this.host.settings;
+		if (isOneOf(evt, newKeys)) {
+			if (!evt.repeat) this.more(pane);
+			return false;
+		}
+		// In vim, Ctrl+W goes from window to window.
+		if (isOneOf(evt, closeKeys) && (evt.metaKey || !pane.session.fullScreen())) {
+			if (!evt.repeat) this.done(pane.session);
+			return false;
+		}
+		if (isOneOf(evt, nextKeys) && pane.step(1)) return false;
+		if (isOneOf(evt, previousKeys) && pane.step(-1)) return false;
+		// No shell has keys with Cmd, nor Ctrl+Tab. With one terminal only, those
+		// of the next one are for the tabs of Obsidian, which may have them, too.
+		const obsidians = [toggleKeys, nextKeys, previousKeys].some((keys) => isOneOf(evt, keys)) || (SYSTEM === 'mac' && evt.metaKey) || (evt.ctrlKey && evt.key === 'Tab');
+		if (!obsidians) return true;
+		this.withoutEditor();
+		return undefined;
+	}
+
+	/** Until this key is done with, the note above is not what is edited: Cmd+B would make a word of it bold. */
+	private withoutEditor(): void {
+		const { app, app: { workspace } } = this;
+		const none = { app, file: workspace.getActiveFile(), hoverPopover: null };
+		workspace.activeEditor = none;
+		window.setTimeout(() => {
+			if (workspace.activeEditor === none) workspace.activeEditor = null;
+		});
+	}
+
+	/** Puts the terminals back into tabs that show something else by now, and ends those whose tab is gone. */
+	private settle(): void {
+		const there = new Set<WorkspaceLeaf>();
+		this.app.workspace.iterateAllLeaves((leaf) => { there.add(leaf); });
+		for (const pane of this.panes.values()) {
+			if (there.has(pane.leaf)) pane.attach();
+			else this.close(pane);
+		}
+	}
+
+	private focused(): Pane | undefined {
+		return [...this.panes.values()].find(({ session }) => session?.hasFocus());
+	}
+
+	private of(session: Session): Pane | undefined {
+		return [...this.panes.values()].find((pane) => pane.sessions.includes(session));
+	}
+
+	private sessions(): Session[] {
+		return [...this.panes.values()].flatMap((pane) => pane.sessions);
+	}
+
+	private focusNote(leaf: WorkspaceLeaf): void {
+		this.app.workspace.setActiveLeaf(leaf, { focus: true });
+		// Not every view takes the focus that Obsidian gives it.
+		leaf.view.containerEl.querySelector<HTMLElement>('.cm-content')?.focus();
+	}
+
+	private close(pane: Pane): void {
+		this.panes.delete(pane.leaf);
+		// What is taken out of the page does not always tell that it lost the focus.
+		if (pane.session?.hasFocus()) this.app.keymap.popScope(this.scope);
+		pane.close();
+	}
+
+	private closeAll(): void {
+		for (const pane of this.panes.values()) this.close(pane);
+	}
+
+	private folder({ view }: WorkspaceLeaf): string {
+		const file = this.host.settings.folder === 'file' && view instanceof FileView ? view.file : null;
+		const folder = file?.parent?.path;
+		return this.system(folder && folder !== '/' ? `${this.base}/${folder}` : this.base);
+	}
+
+	/** A path as the system writes it. */
+	private system(path: string): string {
+		return SYSTEM === 'windows' ? path.replace(/\//g, '\\') : path;
+	}
+
+	/** A path with /, and a drive as Git Bash writes it (/c/x) as Windows does. */
+	private plain(path: string): string {
+		if (SYSTEM !== 'windows') return path;
+		return path.replace(/\\/g, '/').replace(/^\/([A-Za-z])(?=\/)/, '$1:').replace(/^\/([A-Za-z]:)/, '$1');
+	}
+}
+
+/** A path without its . and .. */
+function withoutDots(path: string): string {
+	const parts: string[] = [];
+	for (const part of path.split('/')) {
+		if (part === '..') parts.pop();
+		else if (part !== '.') parts.push(part);
+	}
+	return parts.join('/');
+}
