@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { Shell, TOLD, frame, lineIn, runLine, shellWord, sizeBytes, startOf } from './shell.ts';
+import { Shell, TOLD, frame, lineIn, shellWord, sizeBytes, startOf } from './shell.ts';
 import type { System } from './shell.ts';
 
 const HERE: System = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux';
@@ -142,14 +142,6 @@ test('PowerShell goes by itself into a folder with square brackets in its name',
 		assert.equal(lineIn('C:\\2024 (notes)', command), command);
 	}
 	for (const command of ['cmd.exe', 'wsl', 'powershell -NoExit -Command ls', 'pwsh -c ls', 'pwsh -File a.ps1', 'pwsh a.ps1', 'pwsh -wd C:\\']) assert.equal(lineIn('C:\\[a]', command), command);
-});
-
-test('the line that runs a file', () => {
-	const commands = 'py: python3 {file}\njs, .mjs: node\n\nnonsense\nc: cc {file} -o a && ./a';
-	assert.equal(runLine(commands, 'PY', "'a.py'"), "python3 'a.py'");
-	assert.equal(runLine(commands, 'mjs', "'a.mjs'"), "node 'a.mjs'");
-	assert.equal(runLine(commands, 'c', "'a.c'"), "cc 'a.c' -o a && ./a");
-	assert.equal(runLine(commands, 'txt', "'a.txt'"), null);
 });
 
 test('the frames of the console of Windows', () => {

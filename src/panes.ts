@@ -2,8 +2,6 @@
 // they go with it. Those of a closed tab wait for a while, in case it is opened again.
 import { Component, FileSystemAdapter, FileView, MarkdownView, Notice, Scope, TFile, normalizePath } from 'obsidian';
 import type { App, KeymapContext, WorkspaceLeaf } from 'obsidian';
-import { EditorView } from '@codemirror/view';
-import { chosenIn, editorIn } from './chosen';
 import { canReopen, idOf, isLoading } from './closed';
 import { bringsFiles, pathsOf } from './dropped';
 import { dropWide } from './fonts';
@@ -12,7 +10,7 @@ import type { PluginCommand } from './hotkeys';
 import { isHotkey } from './keys';
 import { Pane } from './pane';
 import type { PaneHost } from './pane';
-import { runLine, shellWord } from './shell';
+import { shellWord } from './shell';
 import { SYSTEM, Session } from './session';
 import type { SessionHost } from './session';
 import { LONGEST } from './settings';
@@ -173,37 +171,6 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		this.app.saveLocalStorage(HEIGHT, height);
 	}
 
-	/** Runs the file of a tab in its terminal; false when the settings have no command for its extension. */
-	async runFile(leaf: WorkspaceLeaf, file: TFile): Promise<boolean> {
-		const path = this.system(`${this.base}/${file.path}`);
-		const line = runLine(this.host.settings.runCommands, file.extension || file.name, shellWord(path, this.command));
-		if (line === null) return false;
-		await this.run(await this.show(leaf), line);
-		return true;
-	}
-
-	/** Runs what is selected in a tab, or the line that the cursor is in, in its terminal; one stays where one is. */
-	async runChosen(leaf: WorkspaceLeaf): Promise<void> {
-		const text = chosenIn(leaf.view).replace(/^\s*\n|\s+$/g, '');
-		if (!text) {
-			new Notice('Nothing to run: select text, or put the cursor in a line that has some.');
-			return;
-		}
-		const shown = this.panes.get(leaf)?.shown;
-		const session = await this.show(leaf, false, false);
-		// A terminal that opens takes the lower part of the note.
-		const editor = shown ? null : editorIn(leaf.view);
-		editor?.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main) });
-		await this.run(session, text);
-	}
-
-	private async run(session: Session | null, text: string): Promise<void> {
-		if (!session) return;
-		if (!await session.run(text)) new Notice('A program has the whole screen of the terminal, so nothing was run.');
-		// There, Enter is for the one who sees it.
-		else if (session.fullScreen()) session.focus();
-	}
-
 	/** Takes over changed settings. */
 	refresh(): void {
 		for (const session of this.sessions()) void session.useFont();
@@ -270,24 +237,20 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		this.focusNote(pane.leaf);
 	}
 
-	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen, or stays. */
-	private async show(leaf: WorkspaceLeaf, more = false, goes = true): Promise<Session | null> {
+	/** Shows the terminals of a tab, with one more or at least one, and goes to the one that is seen. */
+	private async show(leaf: WorkspaceLeaf, more = false): Promise<void> {
 		await leaf.loadIfDeferred();
 		// Turned off meanwhile: nothing would end what opens now.
-		if (!this.on) return null;
+		if (!this.on) return;
 		const pane = this.panes.get(leaf) ?? this.make(leaf);
 		if (more || !pane.session) pane.add(new Session(this, this.folder(leaf)));
-		// One who stays in the note sees it, and the note is taken to its place in the room that it has then.
-		if (!goes) pane.maximize(false);
-		pane.show(true, goes);
+		pane.show(true, true);
 		const session = pane.session!;
 		await session.open();
 		// Turned off while the wide letters were on their way.
 		if (!this.on) dropWide(session.el.doc);
 		session.fit();
-		if (goes) session.focus();
-		else if (!pane.hasFocus()) pane.hadFocus = false;
-		return session;
+		session.focus();
 	}
 
 	private make(leaf: WorkspaceLeaf): Pane {
@@ -317,7 +280,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		const pane = this.focused();
 		if (!pane?.session) return undefined;
 		const mac = SYSTEM === 'mac', { vkey } = press, { commands } = this.host;
-		const command = commands.find((one) => isHotkey(evt, vkey, hotkeysOf(this.app, one), mac) && !(one.place === 'note' && isHotkey(evt, vkey, one.hotkeys, mac)));
+		const command = commands.find((one) => isHotkey(evt, vkey, hotkeysOf(this.app, one), mac));
 		// Programs have keys with Ctrl alone: in vim, Ctrl+W goes from window to window.
 		if (command && !(command.yields && !evt.metaKey && !evt.shiftKey && pane.session.fullScreen())) {
 			if (!evt.repeat || command.repeatable) command.run();

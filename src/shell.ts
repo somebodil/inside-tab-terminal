@@ -133,16 +133,6 @@ export function shellWord(path: string, command: string): string {
 	return quoted(path);
 }
 
-/** The line that runs a file, out of lines such as `py: python3 {file}`; null when its extension has none. */
-export function runLine(commands: string, extension: string, file: string): string | null {
-	for (const line of commands.split('\n')) {
-		const [, extensions, command] = /^\s*([^:]+):\s*(\S.*)$/.exec(line) ?? [];
-		if (!extensions?.split(',').some((other) => other.trim().replace(/^\./, '').toLowerCase() === extension.toLowerCase())) continue;
-		return command.includes('{file}') ? command.trim().split('{file}').join(file) : `${command.trim()} ${file}`;
-	}
-	return null;
-}
-
 export interface ShellEvents {
 	shown(bytes: Uint8Array): void;
 	/** It is over, with the code of the shell on Windows (elsewhere the terminal tells it), or why it did not start. */

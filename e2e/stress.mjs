@@ -137,11 +137,8 @@ const pastes = async () => {
   check("a paste of 4000 lines arrives whole", got === text, { got: got.length, sent: text.length, from: [...text].findIndex((_, i) => text[i] !== got[i]) });
   const long = "x".repeat(20000);
   if (!WINDOWS) {
-    await page.eval(`(async () => { await ${PANE}.session.run("clear; printf %s ${long} | wc -c"); return true; })()`);
+    await page.eval(`(async () => { const { session } = ${PANE}; session.paste("clear; printf %s ${long} | wc -c"); session.typed("\\r"); return true; })()`);
     check("a line of 20000 letters runs", await until(`/\\n\\s*20000\\b/.test(${LAST})`, 40) !== null);
-    // Into a shell that only starts
-    await page.eval(`(async () => { await ${PANES}.add(); await ${PANE}.session.run("clear; printf %s ${long.slice(0, 5000)} | wc -c\\necho sec''ond"); return true; })()`);
-    check("also in a shell that has just started", await until(`/\\n\\s*5000\\b[^]*\\nsecond/.test(${LAST})`, 40) !== null, await page.eval(LAST));
   }
 };
 

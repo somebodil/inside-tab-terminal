@@ -9,11 +9,8 @@ export interface PluginCommand {
 	readonly id: string;
 	/** The keys that it comes with. */
 	readonly hotkeys: Hotkey[];
-	/**
-	 * Where these keys are its own, if not everywhere: in the other place they are left to the shell, or to Obsidian and
-	 * its other plugins. Keys that one gives it work in both.
-	 */
-	readonly place?: 'terminal' | 'note';
+	/** Whether these keys are its own in a terminal only: in the note they are left to Obsidian and its other plugins. Keys that one gives it work in both. */
+	readonly inTerminal?: boolean;
 	/** Whether it leaves a key without Cmd and Shift, such as one with Ctrl alone, to a program that has the whole screen. */
 	readonly yields?: boolean;
 	/** Whether a key that is held does it again and again. */
@@ -81,5 +78,5 @@ export async function moveKeys(app: App, commands: readonly PluginCommand[], set
 // What the settings called them.
 const OLD: Record<string, string> = {
 	toggleKeys: 'toggle', newKeys: 'new', closeKeys: 'close', nextKeys: 'next', previousKeys: 'previous', higherKeys: 'higher',
-	lowerKeys: 'lower', maximizeKeys: 'maximize', findKeys: 'find', runKeys: 'run-file', runTextKeys: 'run-text',
+	lowerKeys: 'lower', maximizeKeys: 'maximize', findKeys: 'find',
 };

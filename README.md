@@ -9,8 +9,6 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 - **Ctrl+Shift+'** gives the terminal all of the tab, over the note, and once more the height that it had.
 - **Cmd+Esc** on a Mac, **Win+Esc** or Super+Esc elsewhere, goes from the terminal to the note above it, and from there back. The terminal stays open.
 - **Close a tab, and its terminals wait for it** for 30 minutes, out of sight, and what runs in them goes on. Open the tab again with the key of Obsidian for it, Cmd+Shift+T on a Mac and Ctrl+Shift+T elsewhere, and they are as they were. See [Closed tabs](#closed-tabs).
-- **Shift+F10** (on a Mac also Ctrl+R) saves the file of the tab and runs it, with the command that the settings have for its extension.
-- **Shift+F9** runs the text that is selected in the note, or the line that the cursor is in. You stay in the note. When a program has the whole screen, such as an editor or a chat with an AI, the text goes into it without Enter, for you to look at first.
 - **Find in the terminal** with Ctrl+Shift+F: Enter goes to older places, Shift+Enter to newer ones, Esc back to the terminal.
 - **A place that a program prints,** such as `src/a.ts:12:5` or `File "a.py", line 3`, is a link when the file is in the vault. It opens above the terminal.
 - **An address of the web that a program prints** opens in your browser with Cmd+click on a Mac and Ctrl+click elsewhere. While the mouse is on it, the terminal says where it goes.
@@ -33,15 +31,15 @@ A letter of Korean has the room of two letters of English, and few fonts for a t
 | Go to the note, and from there back | Cmd+Esc on a Mac, Win+Esc or Super+Esc elsewhere |
 | Hide it | Alt+F12 |
 
-A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, run a line of the note, or go to the note with the key for it.
+A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, or go to the note with the key for it.
 
 The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, with its terminals. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
 
 All of these are commands of Obsidian, with their keys under **Settings → Hotkeys** and nowhere else. Give one another key there, or none, and that is what works in the terminal, at once: a key that you take away goes to the shell. The key of `'` is listed there as `'`, with Shift, though with Shift it types `"`. Keys that you give there to commands of others stay with the shell. On a Mac, macOS has Ctrl+Shift+Up and Ctrl+Shift+Down for itself, for Mission Control and the windows of an app, unless that is turned off in its settings: when they do not reach Obsidian, give those two commands others. Who changed keys in the settings of the plugin, where they were until 0.8, finds them under Hotkeys.
 
-In the note, the keys that the plugin comes with take none from Obsidian or from another plugin. Those of the table work in a terminal only, but for the last two; in the note they do what they did before. The one that goes from the note back to the terminal does so only where one is seen. Shift+F10, Shift+F9 and Ctrl+R are the other way round: they work in the note, and in a terminal they go to the shell. A key that you choose yourself works in both.
+In the note, the keys that the plugin comes with take none from Obsidian or from another plugin. Those of the table work in a terminal only, but for the last two; in the note they do what they did before. The one that goes from the note back to the terminal does so only where one is seen. A key that you choose yourself works in both.
 
-In the settings of the plugin you can change the font, the shell of each system (on a Mac, your login shell unless you name another), the folder it starts in, and the commands that run a file.
+In the settings of the plugin you can change the font, the shell of each system (on a Mac, your login shell unless you name another), the folder it starts in, and how long the terminals of a closed tab wait.
 
 ## Closed tabs
 
@@ -64,7 +62,7 @@ By hand: put `main.js`, `manifest.json` and `styles.css` of a [release](https://
 
 A terminal starts a shell of your computer when you open it. What you run there has your rights, as in any other terminal: it can read and change files outside the vault, and use the network. The plugin itself uses no network and collects nothing, and without a terminal open it starts no program. What runs in the terminals of a tab goes on for a while after you close the tab: see [Closed tabs](#closed-tabs).
 
-It uses the clipboard only when you copy or paste, and opens your browser only when you click an address with Cmd or Ctrl. What is pasted or sent to the terminal from a note loses the signs that control a terminal, so a text cannot press keys of its own; a file whose name has such a sign is not taken.
+It uses the clipboard only when you copy or paste, and opens your browser only when you click an address with Cmd or Ctrl. What is pasted loses the signs that control a terminal, so a text cannot press keys of its own; a file whose name has such a sign is not taken.
 
 It carries no binary. The terminal device comes from `script` on a Mac and on Linux, and on Windows from its own pseudo console, which a small program asks for that Windows PowerShell compiles when a terminal opens.
 

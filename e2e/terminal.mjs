@@ -389,13 +389,6 @@ const maximizing = async () => {
   const graph = await look();
   check("and a view that is no file", normal(graph, dragged) && graph.type === "graph", graph);
   await open("a.md");
-  await focusTerminal();
-  await press(page, ...MAXIMIZE);
-  await press(page, "F12", ["Alt"]);
-  await page.eval(`(() => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setCursor(0, 0); return true; })()`);
-  await press(page, "F9", ["Shift"]);
-  const ran = await look();
-  check("the note is seen when one runs a line of it", normal(ran, dragged) && ran.inNote, ran);
 
   // The command, from the note and with no terminal
   await run(`${ID}:maximize`);
@@ -459,7 +452,7 @@ const hotkeys = async () => {
   await page.screenshot(join(work, "hotkeys.png"));
   await page.eval(`(() => { app.setting.close(); return true; })()`);
   const without = listed.filter(([, keys]) => keys.length === 0);
-  check("each of the commands has a key under Hotkeys as it comes", listed.length === 12 && without.length === 0, listed);
+  check("each of the commands has a key under Hotkeys as it comes", listed.length === 10 && without.length === 0, listed);
   await focusTerminal();
   await give(`${ID}:toggle`, { modifiers: ["Mod", "Shift"], key: "K" });
   const MOD = [MAC ? "Meta" : "Ctrl", "Shift"];
@@ -532,6 +525,50 @@ const hotkeys = async () => {
   const run = async (id) => { await page.eval(`(() => { app.commands.executeCommandById("${ID}:${id}"); return true; })()`); await sleep(400); return state(); };
   const added = await run("new"), previous = await run("previous"), next = await run("next"), closed = await run("close");
   check("every command can be run from the note, too", added.names.length === 2 && previous.names[0].endsWith("*") && next.names[1].endsWith("*") && closed.names.length === 1, { added, previous, next, closed });
+
+  // Commands that the plugin had until 0.9, whose keys and settings may still be in the files of the vault
+  const past = await page.eval(`(async () => {
+    app.hotkeyManager.setHotkeys("${ID}:run-text", [{ modifiers: ["Alt"], key: "R" }]);
+    const plugin = app.plugins.plugins["${ID}"];
+    await plugin.saveData({ fontSize: 15, runCommands: "md: echo {file}", runKeys: "F7" });
+    await app.plugins.disablePlugin("${ID}");
+    await app.plugins.enablePlugin("${ID}");
+    await new Promise((r) => setTimeout(r, 300));
+    const commands = Object.values(app.commands.commands).filter(({ id }) => id.startsWith("${ID}:")).map(({ id, name }) => id.split(":")[1] + "|" + name);
+    app.setting.open(); app.setting.openTabById("${ID}");
+    await new Promise((r) => setTimeout(r, 500));
+    const names = [...document.querySelectorAll(".modal.mod-settings .vertical-tab-content .setting-item-name")].map((el) => el.textContent), text = document.querySelector(".modal.mod-settings .vertical-tab-content").textContent;
+    return { commands, names, text, size: app.plugins.plugins["${ID}"].settings.fontSize };
+  })()`);
+  await page.screenshot(join(work, "settings.png"));
+  await page.eval(`(() => { app.setting.close(); return true; })()`);
+  check("the plugin starts with what is left of the commands that ran a file or a line, and shows nothing of them", past.size === 15 && past.commands.length === 10 && !past.commands.some((one) => /run/i.test(one)) && past.names.includes("Font size") && past.names.length > 5 && !/runs? a file|Run the/.test(past.text), past);
+  await open("a.md");
+  await intoNote();
+  const quiet = await state(), written = await page.eval(`app.workspace.getMostRecentLeaf().view.editor.getValue()`);
+  for (const key of [["F10", ["Shift"]], ["F9", ["Shift"]], ["r", ["Alt"]], ...MAC ? [["r", ["Ctrl"]]] : []]) await press(page, ...key);
+  const still = await state();
+  check("their keys do nothing in the note", !quiet.shown && still.panes === quiet.panes && !still.shown && still.inNote && await page.eval(`app.workspace.getMostRecentLeaf().view.editor.getValue()`) === written && await lastNotice() === null, { quiet, still });
+  await page.eval(`(async () => { app.hotkeyManager.removeHotkeys("${ID}:run-text"); await app.hotkeyManager.save(); await app.plugins.plugins["${ID}"].changeSettings({ fontSize: 14 }); return true; })()`);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  if (!WINDOWS) {
+    await enter("clear; cat -v");
+    await sleep(300);
+    await press(page, "F9", ["Shift"]);
+    await press(page, "F10", ["Shift"]);
+    await press(page, "Enter");
+    const heard = await shows(/\^\[\[21;2~/);
+    await press(page, "c", ["Ctrl"]);
+    await enter(CLEAR);
+    await enter("echo fi'nd me'");
+    await shows(/\nfind me/);
+    await press(page, "r", ["Ctrl"]);
+    await typed("fi'nd");
+    const search = await shows(/i-search.*echo fi'nd me'/);
+    await press(page, "c", ["Ctrl"]);
+    check("in the terminal they are those of the shell and its programs: Ctrl+R looks for a line of before", !heard.missing && /\^\[\[20;2~/.test(heard.text) && !search.missing, { heard, search });
+  }
 
   // A version of Obsidian that keeps them in another way
   await page.eval(`(() => { app.hotkeyManager.getHotkeys = app.hotkeyManager.getDefaultHotkeys = undefined; return true; })()`);
@@ -1063,7 +1100,8 @@ const reopening = async () => {
     const win = leaf.view.containerEl.win;
     if (!${whole}) { const other = new leaf.constructor(app); leaf.parent.insertChild(1, other); await other.openFile(file); }
     app.workspace.setActiveLeaf(leaf, { focus: true });
-    const session = await panes.show(leaf);
+    await panes.show(leaf);
+    const { session } = panes.panes.get(leaf);
     await sleep(1000);
     session.typed(${JSON.stringify(pour)});
     await sleep(1500);
@@ -1098,19 +1136,12 @@ const reopening = async () => {
 
 const files = async () => {
   await open("a.md");
-  await settings({ runCommands: "md: node --input-type=module -e \"console.log(1+1, process.argv.length)\" {file}" });
-  await page.eval(`(() => { const e = app.workspace.getMostRecentLeaf().view.editor; e.setValue("one two\\nthree four\\nfive changed\\n"); e.focus(); return true; })()`);
-  await press(page, "F10", ["Shift"]);
-  const ran = await shows(/\n2 2/);
-  check("Shift+F10 saves the file and runs it in the terminal of its tab", !ran.missing && bytesOf("a.md").toString().includes("changed"), ran);
+  if (!(await state()).shown) { await press(page, "F12", ["Alt"]); await shows(PROMPT); }
+  await focusTerminal();
   await enter("exit");
   for (let i = 0; i < 50 && (await state()).panes; i++) await sleep(100);
   const ended = await state();
   check("a shell that ends takes its terminal along", ended.panes === 0 && ended.inNote, ended);
-  await settings({ runCommands: "py: python3" });
-  await press(page, "F10", ["Shift"]);
-  const notice = await lastNotice();
-  check("a file that no command runs says so", notice?.includes("No command runs a .md file"), notice);
 
   await press(page, "F12", ["Alt"]);
   await shows(PROMPT);
@@ -1133,22 +1164,24 @@ const files = async () => {
   check("Enter starts it again", !restarted.missing, restarted);
 };
 
-// Signs that a shell may take for its own in the name of a folder and of a file
+// Signs that a shell may take for its own in the name of a folder
 const names = async () => {
-  await settings({ folder: "file", runCommands: "md: node -e \"console.log(process.argv[1].length, process.cwd())\" {file}" });
+  await settings({ folder: "file" });
   for (const folder of ["[2024] notes", "a[b", "it’s"]) {
-    const file = `${folder}/a’; echo BAD; ‘b.md`;
+    const file = `${folder}/b.md`;
     write(file, "x\n");
     for (let i = 0; i < 100 && !await page.eval(`!!app.vault.getAbstractFileByPath(${JSON.stringify(file)})`); i++) await sleep(100);
     await open(file, true);
-    await press(page, "F10", ["Shift"]);
-    const wanted = `${join(t.vault, file).length} ${realpathSync(join(t.vault, folder))}`;
+    await press(page, "F12", ["Alt"]);
+    await shows(PROMPT);
+    await enter(`node -e "console.log('in', process.cwd())"`);
+    const wanted = `in ${realpathSync(join(t.vault, folder))}`;
     let got;
     for (let i = 0; i < 100 && !got?.text.replace(/\n/g, "").includes(wanted); i++) { await sleep(100); got = await screen(); }
-    check(`a file runs as it is called, and in its folder: ${file}`, got.text.replace(/\n/g, "").includes(wanted) && !/^BAD$/m.test(got.text), { wanted, got });
+    check(`a terminal starts in the folder of the file: ${folder}`, got.text.replace(/\n/g, "").includes(wanted), { wanted, got });
     await page.eval(`(async () => { const { panes } = app.plugins.plugins["${ID}"]; for (const session of ${PANE}.sessions.slice()) panes.done(session); app.workspace.getMostRecentLeaf().detach(); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
   }
-  await settings({ folder: "vault", runCommands: "py: python3" });
+  await settings({ folder: "vault" });
 };
 
 const FINDING = `(() => {
@@ -1254,58 +1287,6 @@ const links = async () => {
   check("a link that a program names says where it goes, and only those of the web open", unheld.length === 0 && told.startsWith("https://real.example/x") && JSON.stringify(named) === '["https://real.example/x"]', { unheld, told, named });
 };
 
-const chosen = async () => {
-  const note = (text, from, to = from) => page.eval(`(async () => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setValue(${JSON.stringify(text)}); editor.setSelection(${JSON.stringify(from)}, ${JSON.stringify(to)}); editor.focus(); return true; })()`);
-  await open("a.md");
-  await focusTerminal();
-  await enter(CLEAR);
-  await note("nothing\n  echo li'ne'\n\n", { line: 1, ch: 4 });
-  await press(page, "F9", ["Shift"]);
-  const line = await shows(/\nline/), stays = await state();
-  check("Shift+F9 runs the line that the cursor is in, and one stays in the note", !line.missing && stays.inNote, { line, stays });
-  await note("a echo on'e'\necho tw'o'\n\techo thr'ee'\nb", { line: 0, ch: 2 }, { line: 2, ch: 14 });
-  await press(page, "F9", ["Shift"]);
-  const lines = await shows(/\none[^]*\ntwo[^]*\nthree/);
-  check("or all the lines that are selected", !lines.missing && !/nothing|\nb/.test(lines.text), lines);
-  await note("\n\n", { line: 1, ch: 0 });
-  await press(page, "F9", ["Shift"]);
-  const notice = await lastNotice();
-  check("an empty line runs nothing, and says so", notice?.startsWith("Nothing to run"), notice);
-  if (!WINDOWS) {
-    await focusTerminal();
-    await enter("clear; printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'; echo \"<$x>\"");
-    await sleep(500);
-    await note("dd", { line: 0, ch: 0 });
-    await press(page, "F9", ["Shift"]);
-    const refused = await lastNotice();
-    await focusTerminal();
-    await press(page, "Enter");
-    const untouched = await shows(/^<.*>/m);
-    check("a program that has the whole screen gets no keys of it", refused?.startsWith("A program has the whole screen") && /^<>/m.test(untouched.text), { refused, untouched });
-  }
-
-  // From a tab whose terminal is hidden, or has none
-  await press(page, "F12", ["Alt"]);
-  await note("echo sh'own'", { line: 0, ch: 0 });
-  await press(page, "F9", ["Shift"]);
-  const again = await shows(/\nshown/), seen = await state();
-  await open("b.md", true);
-  await note("echo ne'w'", { line: 0, ch: 0 });
-  await press(page, "F9", ["Shift"]);
-  const fresh = await shows(/\nnew/), made = await state();
-  check("a terminal that is hidden is shown for it, and one is made where there is none", !again.missing && seen.shown && seen.inNote && !fresh.missing && made.panes === 2 && made.inNote, { again, seen, fresh, made });
-  await page.eval(`(() => { app.workspace.getMostRecentLeaf().detach(); return true; })()`);
-  await sleep(500);
-
-  // A note that is read
-  await note("echo re'ad'", { line: 0, ch: 0 });
-  await page.eval(`(async () => { const { view } = app.workspace.getMostRecentLeaf(); await view.save(); await view.setState({ ...view.getState(), mode: "preview" }, {}); let p; while (!(p = view.containerEl.querySelector(".markdown-preview-view p"))) await new Promise((r) => setTimeout(r, 50)); getSelection().selectAllChildren(p); return p.textContent; })()`);
-  await press(page, "F9", ["Shift"]);
-  const read = await shows(/\nread/);
-  check("the selected text of a note that is read runs, too", !read.missing, read);
-  await page.eval(`(async () => { const { view } = app.workspace.getMostRecentLeaf(); await view.setState({ ...view.getState(), mode: "source" }, {}); return true; })()`);
-};
-
 const drops = async () => {
   const names = ["it's $(x) 한글.txt", "plain.txt", "a’; echo BAD; ‘b.txt", ...WINDOWS ? [] : ['a"b`c\\d;&.txt']];
   for (const name of names) write(`in here/${name}`, "x\n");
@@ -1358,14 +1339,14 @@ const widths = async () => {
   await focusTerminal();
   await enter(`${CLEAR}; node -e "for (const s of process.argv.slice(1)) console.log(s + '|')" ${Object.keys(samples).join(" ")}`);
   await sleep(1500);
-  const is = await page.eval(`(() => { const b = ${PANE}.session.terminal.buffer.active, out = []; for (let y = 0; y < b.length; y++) { const line = b.getLine(y); for (let x = 0; x < 6; x++) if (line.getCell(x)?.getChars() === "|") out.push(x); } return out; })()`);
+  const is = await page.eval(`(() => { const b = ${PANE}.session.terminal.buffer.active, out = []; for (let y = 0; y < b.length; y++) { const line = b.getLine(y); if (/^\\S+\\|$/.test(line.translateToString(true).trimEnd())) for (let x = 0; x < 6; x++) if (line.getCell(x)?.getChars() === "|") out.push(x); } return out; })()`);
   await page.screenshot(join(work, "widths.png"));
   check("a character has as many cells as the programs that draw around it give it", JSON.stringify(is) === JSON.stringify(Object.values(samples)), is);
 };
 
 const look = async () => {
   const rows = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const box = document.querySelector(".modal.mod-settings .vertical-tab-content"); const out = [...box.querySelectorAll(".setting-item:not(.setting-item-heading)")].map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector("input, select, textarea")?.value]); app.setting.close(); return out; })()`);
-  check("the settings show what is set, and have no keys", rows.length === 8 && rows[0][1] === "14" && !rows.some(([name]) => /key/i.test(name)) && rows.every(([, value]) => value !== undefined), rows);
+  check("the settings show what is set, and have no keys", rows.length === 7 && rows[0][1] === "14" && !rows.some(([name]) => /key/i.test(name)) && rows.every(([, value]) => value !== undefined), rows);
   await focusTerminal();
   await settings({ fontSize: 20 });
   const larger = await screen();
@@ -1474,6 +1455,6 @@ const off = async () => {
 await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) }, async (opened) => {
   page = opened;
   await shell();
-  const parts = { height, moving, maximizing, crossing, hotkeys, several, reopening, files, names, find, links, chosen, drops, selected, widths, look, off };
+  const parts = { height, moving, maximizing, crossing, hotkeys, several, reopening, files, names, find, links, drops, selected, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
 });

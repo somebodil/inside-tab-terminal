@@ -42,11 +42,6 @@ const GROUPS = [
 			desc: `What runs in them goes on, out of sight, and they come back when Obsidian opens the tab again, with "Undo close tab". Then they end. 0 to end them with the tab, at most ${LONGEST}. A change is for tabs that are closed from then on.`,
 			control: { type: 'number', key: 'keepMinutes', defaultValue: DEFAULT_SETTINGS.keepMinutes, min: 0, max: LONGEST, step: 1 },
 		},
-		{
-			name: 'Commands that run a file',
-			desc: 'A line for each language: its extensions, a colon, and the command that "Run the file in the terminal" types, with {file} in place of the path.',
-			control: { type: 'textarea', key: 'runCommands', defaultValue: DEFAULT_SETTINGS.runCommands, placeholder: 'py: python3 {file}', rows: 9 },
-		},
 	),
 ];
 

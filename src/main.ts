@@ -1,4 +1,4 @@
-import { FileView, Notice, Plugin, TextFileView } from 'obsidian';
+import { Plugin } from 'obsidian';
 import type { Hotkey, Modifier } from 'obsidian';
 import { hotkeysOf, moveKeys, passOn } from './hotkeys';
 import type { PluginCommand } from './hotkeys';
@@ -12,7 +12,7 @@ import type { Settings } from './settings';
 
 // Those of a terminal have Ctrl+Shift on every system: a shell has keys with Ctrl alone, and Obsidian has the same ones
 // for its own tabs.
-const inTerminal = (key: string): Pick<PluginCommand, 'hotkeys' | 'place'> => ({ hotkeys: [keyOf(key, 'Ctrl', 'Shift')], place: 'terminal' });
+const inTerminal = (key: string): Pick<PluginCommand, 'hotkeys' | 'inTerminal'> => ({ hotkeys: [keyOf(key, 'Ctrl', 'Shift')], inTerminal: true });
 const keyOf = (key: string, ...modifiers: Modifier[]): Hotkey => ({ modifiers, key });
 
 export default class InsideTabTerminalPlugin extends Plugin implements PanesHost {
@@ -37,9 +37,6 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 		// Its key types " with Shift.
 		this.command('Maximize the terminal, or give it back its height', { id: 'maximize', ...inTerminal('\''), run: () => void panes.maximize() });
 		this.command('Find in the terminal', { id: 'find', ...inTerminal('F'), can, run: () => panes.find() });
-		// Ctrl+R is a key of the shell as well, and elsewhere than on a Mac of many an editor.
-		this.command('Run the file in the terminal', { id: 'run-file', place: 'note', hotkeys: [keyOf('F10', 'Shift'), ...SYSTEM === 'mac' ? [keyOf('R', 'Ctrl')] : []], can: () => this.fileView() !== null, run: () => this.runFile() });
-		this.command('Run the selected text or the line in the terminal', { id: 'run-text', place: 'note', hotkeys: [keyOf('F9', 'Shift')], run: () => this.runText() });
 		this.register(passOn(this.app, (id) => this.commands.some((command) => command.id === id && this.passes(command))));
 		await this.takeOldKeys();
 	}
@@ -78,7 +75,7 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 		const { event } = activeWindow as { event?: Event };
 		if (event?.type !== 'keydown' || this.panes.focused()) return false;
 		const evt = event as KeyboardEvent, is = (hotkeys: Hotkey[]) => isHotkey(evt, nameOf(evt), hotkeys, SYSTEM === 'mac');
-		return is(hotkeysOf(this.app, command)) && ((command.place === 'terminal' && is(command.hotkeys)) || !(command.can?.() ?? true));
+		return is(hotkeysOf(this.app, command)) && ((command.inTerminal && is(command.hotkeys)) || !(command.can?.() ?? true));
 	}
 
 	/** Gives the commands the keys that the settings had until 0.8. */
@@ -91,31 +88,5 @@ export default class InsideTabTerminalPlugin extends Plugin implements PanesHost
 
 	private async readSettings(): Promise<void> {
 		this.settings = { ...DEFAULT_SETTINGS, ...await this.loadData() as Partial<Settings> | null };
-	}
-
-	/** The view of the tab that one works in, if it shows a file. */
-	private fileView(): FileView | null {
-		const view = this.app.workspace.getMostRecentLeaf()?.view;
-		return view instanceof FileView && view.file ? view : null;
-	}
-
-	/** Runs the file of the tab, saved before. */
-	private runFile(): void {
-		const view = this.fileView();
-		if (view) void this.run(view);
-	}
-
-	/** Runs what is selected in the tab that one works in, or the line that the cursor is in. */
-	private runText(): void {
-		const leaf = this.app.workspace.getMostRecentLeaf();
-		if (leaf) void this.panes.runChosen(leaf);
-	}
-
-	private async run(view: FileView): Promise<void> {
-		const file = view.file!;
-		if (view instanceof TextFileView) await view.save();
-		if (!await this.panes.runFile(view.leaf, file)) {
-			new Notice(`No command runs a .${file.extension} file. Add one in the settings of ${this.manifest.name}.`);
-		}
 	}
 }

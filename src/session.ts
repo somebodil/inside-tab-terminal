@@ -39,10 +39,6 @@ const PAUSE = 100;
 // In so many pixels of its way a pane brings the text to where it is while it moves.
 const EASE = 48;
 
-// How long a shell that starts may take until it asks for a line, and how long
-// it says nothing more when it does, in milliseconds.
-const START = 5000, QUIET = 400;
-
 export class Session {
 	readonly el = createDiv({ cls: 'inside-tab-terminal-screen' });
 	private readonly host: SessionHost;
@@ -53,9 +49,6 @@ export class Session {
 	private fitter: FitAddon | null = null;
 	private shell: Shell | null = null;
 	private finder: Finder | null = null;
-	// When the shell started, and when it showed something last.
-	private started = 0;
-	private heard = 0;
 	private closed = false;
 	// How often another font was asked for.
 	private turn = 0;
@@ -319,23 +312,6 @@ export class Session {
 		return this.terminal?.buffer.active.type === 'alternate';
 	}
 
-	/**
-	 * Runs a text in the shell, a new one when it has ended. A program that has
-	 * the whole screen gets the text without Enter; false when it does not tell
-	 * a text from keys, and would take each letter as one.
-	 */
-	async run(text: string): Promise<boolean> {
-		this.start();
-		await this.asks();
-		if (!this.terminal) return true;
-		const { bracketedPasteMode } = this.terminal.modes, full = this.fullScreen();
-		if (full && !bracketedPasteMode) return false;
-		// To a shell that takes it for typed, a tab is the key that completes words.
-		this.paste(bracketedPasteMode ? text : text.replace(/\t/g, '    '));
-		if (!full) this.typed('\r');
-		return true;
-	}
-
 	/** Takes a text in at once. The signs in it that control a terminal go: one of them would end the text early, and the rest would run. */
 	paste(text: string): void {
 		this.terminal?.paste(text.replace(/[^\P{Cc}\t\r\n]/gu, ''));
@@ -440,30 +416,16 @@ export class Session {
 	private start(): void {
 		if (!this.terminal || this.shell) return;
 		this.code = 0;
-		this.started = this.heard = Date.now();
 		this.current = this.folder;
 		const shell = this.shell = new Shell(SYSTEM, this.terminal.cols, this.terminal.rows);
 		shell.start(this.host.command, this.folder, {
-			shown: (bytes) => {
-				this.heard = Date.now();
-				this.terminal?.write(bytes);
-			},
+			shown: (bytes) => this.terminal?.write(bytes),
 			ended: (code, error) => {
 				if (error) this.terminal?.write(`${error}\r\n`);
 				// After what it still showed.
 				this.terminal?.write('', () => this.over(code ?? (error ? 1 : this.code)));
 			},
 		});
-	}
-
-	/** Waits until a shell that has just started asks for a line: before that, a long one is cut off, and lines are shown twice. */
-	private async asks(): Promise<void> {
-		while (this.terminal && Date.now() - this.started < START) {
-			// A prompt is what it says last, and the cursor stands behind it.
-			const prompts = this.terminal.buffer.active.cursorX > 0 && Date.now() - this.heard > QUIET;
-			if (this.terminal.modes.bracketedPasteMode || prompts) return;
-			await sleep(50);
-		}
 	}
 
 	private told(told: string): boolean {

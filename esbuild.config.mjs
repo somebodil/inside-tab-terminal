@@ -42,7 +42,7 @@ const context = await esbuild.context({
   define: { Buffer: "undefined" },
   loader: { ".woff2": "dataurl" },
   banner: { js: `/*!\nThe letters of Korean in this file are those of D2Coding, under another name (font/hangul.py):\n\n${fontLicense}*/` },
-  external: ["obsidian", "electron", "@codemirror/view", ...builtinModules.map((name) => `node:${name}`)],
+  external: ["obsidian", "electron", ...builtinModules.map((name) => `node:${name}`)],
   minify: production,
   sourcemap: production ? false : "inline",
   logLevel: "info",
