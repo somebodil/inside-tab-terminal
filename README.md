@@ -5,7 +5,7 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 - **Alt+F12** opens a terminal in the tab you work in, and goes to it. Alt+F12 in the terminal hides it, and what runs in it goes on. On most Macs F12 needs the Fn key as well.
 - **A tab can have several terminals,** in tabs of their own, in a row above them.
 - **An empty tab** becomes a terminal and nothing else, until you open a file in it or drag the terminal lower.
-- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. The line stays under the mouse, and the text of the terminal stands still meanwhile. Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal do it with the keyboard. The next terminal opens as high, also after a restart; each computer keeps its own height.
+- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. The line stays under the mouse, and the text of the terminal stands still or goes with it, without a jump. Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal do it with the keyboard. The next terminal opens as high, also after a restart; each computer keeps its own height.
 - **Ctrl+Shift+'** gives the terminal all of the tab, over the note, and once more the height that it had.
 - **Cmd+Esc** on a Mac, **Win+Esc** or Super+Esc elsewhere, goes from the terminal to the note above it, and from there back. The terminal stays open.
 - **Close a tab, and its terminals wait for it** for 30 minutes, out of sight, and what runs in them goes on. Open the tab again with the key of Obsidian for it, Cmd+Shift+T on a Mac and Ctrl+Shift+T elsewhere, and they are as they were. See [Closed tabs](#closed-tabs).
@@ -33,7 +33,7 @@ A letter of Korean has the room of two letters of English, and few fonts for a t
 | Go to the note, and from there back | Cmd+Esc on a Mac, Win+Esc or Super+Esc elsewhere |
 | Hide it | Alt+F12 |
 
-A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, run a line of the note, or go to the note with the key for it. The next terminal opens as high as the last one was before.
+A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, run a line of the note, or go to the note with the key for it.
 
 The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, with its terminals. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
 
@@ -64,13 +64,13 @@ By hand: put `main.js`, `manifest.json` and `styles.css` of a [release](https://
 
 A terminal starts a shell of your computer when you open it. What you run there has your rights, as in any other terminal: it can read and change files outside the vault, and use the network. The plugin itself uses no network and collects nothing, and without a terminal open it starts no program. What runs in the terminals of a tab goes on for a while after you close the tab: see [Closed tabs](#closed-tabs).
 
-It uses the clipboard only when you copy or paste, and opens your browser only when you click an address with Cmd or Ctrl. What is pasted, dropped or sent to the terminal from a note loses the signs that control a terminal, so a text cannot press keys of its own.
+It uses the clipboard only when you copy or paste, and opens your browser only when you click an address with Cmd or Ctrl. What is pasted or sent to the terminal from a note loses the signs that control a terminal, so a text cannot press keys of its own; a file whose name has such a sign is not taken.
 
 It carries no binary. The terminal device comes from `script` on a Mac and on Linux, and on Windows from its own pseudo console, which a small program asks for that Windows PowerShell compiles when a terminal opens.
 
 ## State
 
-0.9.0 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load.
+0.9.1 was checked inside the desktop app of Obsidian 1.16.2 on a Mac and on Linux with bash. The version before it, 0.9.0, was also checked on Windows 11 with PowerShell, and in Obsidian 1.13.4, the oldest version it supports, on Linux; nothing that starts a shell or reads a key has changed since. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load.
 
 What is not as it could be:
 
@@ -96,7 +96,7 @@ The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault 
 
 - `terminal.mjs`: what the plugin does.
 - `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, no gaps between the letters that have two cells or around emoji, and nothing cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
-- `smooth.mjs`: how smoothly a terminal gets higher and lower, with the mouse, with keys, to all of the tab and out of sight: whether the line is under the mouse in every frame, how long the frames take, and how often the shell hears of its size. A number after the port makes the computer so many times slower.
+- `smooth.mjs`: how smoothly a terminal gets higher and lower, with the mouse, with keys, to all of the tab and out of sight: whether the line stays under the mouse, how long the frames take, and how often the shell hears of its size. A number after the port makes the computer so many times slower.
 - `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, output that would stop Obsidian or end a terminal, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.

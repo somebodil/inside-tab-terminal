@@ -85,9 +85,11 @@ export function liftOf(el: HTMLElement, { fontFamily, fontSize }: Font, row: num
 	const end = height - (Math.abs(height - Math.round(height)) < 0.02 ? 0 : 1);
 	// Only the page knows how it rounds: a line as those of the terminal, with something of no size on its base.
 	const line = el.createDiv({ cls: 'inside-tab-terminal-line', text: 'W' }), base = line.createSpan();
+	line.style.fontFamily = fontFamily;
+	line.style.fontSize = `${fontSize}px`;
 	let best = 0, least = Infinity;
 	for (let lift = 0; lift <= MOST; lift++) {
-		line.setCssProps({ 'font-family': fontFamily, 'font-size': `${fontSize}px`, 'line-height': `${row - 2 * lift / ratio}px` });
+		line.style.lineHeight = `${row - 2 * lift / ratio}px`;
 		const down = (base.getBoundingClientRect().bottom - line.getBoundingClientRect().top) * ratio;
 		const lost = Math.max(...letters.map((rows) => {
 			let lost = 0;
@@ -250,6 +252,6 @@ export function withoutEmoji(families: string): string {
 	return families.split(', ').filter((family) => !family.includes(`${WIDE}${EMOJI.name}-`)).join(', ');
 }
 
-function pen(): CanvasRenderingContext2D {
+export function pen(): CanvasRenderingContext2D {
 	return createEl('canvas').getContext('2d')!;
 }

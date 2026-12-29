@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["fonttools==4.60.1", "brotli==1.1.0"]
+# dependencies = ["fonttools==4.60.2", "brotli==1.2.1"]
 # ///
 """Makes hangul.woff2, the letters of Korean that the plugin carries, out of D2Coding of NAVER, and OFL.txt, its license.
 

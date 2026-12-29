@@ -1,6 +1,6 @@
 // Signs of one cell that a font draws wider than that, such as ✔ and ❤ out of the fonts of Windows.
 
-import { withoutEmoji } from './fonts';
+import { pen, withoutEmoji } from './fonts';
 
 // Punctuation, numbers in circles, arrows, stars and the like. Letters may go over their cells a little, and lines and
 // blocks (U+2500-259F), as the signs of the fonts for prompts, are made to touch what stands beside them.
@@ -49,12 +49,13 @@ export function keepApart(rows: HTMLElement, now: () => { cell: number; font: st
 }
 
 function take(span: HTMLElement, { size, between }: Fit): void {
-	span.setCssProps({ 'font-size': `${size}em`, 'letter-spacing': `${between}px` });
+	span.style.fontSize = `${size}em`;
+	span.style.letterSpacing = `${between}px`;
 }
 
 /** How signs that go over their cells fit into them; null when they do already. */
 function fitOf(span: HTMLElement, text: string, cell: number): Fit | null {
-	const { fontStyle, fontWeight, fontSize, fontFamily } = span.win.getComputedStyle(span), context = createEl('canvas').getContext('2d')!;
+	const { fontStyle, fontWeight, fontSize, fontFamily } = span.win.getComputedStyle(span), context = pen();
 	context.font = `${fontStyle} ${fontWeight} ${fontSize} ${withoutEmoji(fontFamily)}`;
 	// The ink of some goes on where they end.
 	const wide = Math.max(cell - parseFloat(span.style.letterSpacing), ...[...text].map((sign) => context.measureText(sign).actualBoundingBoxRight));

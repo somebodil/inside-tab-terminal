@@ -6,11 +6,11 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ID, openObsidian, ready, sleep, testVault } from "./obsidian.mjs";
+import { ID, PANE, PANES, inObsidian, sleep, testVault } from "./obsidian.mjs";
 
 const [work, pluginDir, obsidian, label, port, only] = process.argv.slice(2);
 const t = testVault(work, label);
-const { write, check, log, failures } = t;
+const { write, check, log } = t;
 const [, scale, fonts] = /^strokes:([\d.]+)=?(.*)$/.exec(only ?? "") ?? [];
 const MAC = process.platform === "darwin";
 const WINDOWS = process.platform === "win32";
@@ -40,8 +40,6 @@ write("frame.mjs", `const draw = () => {
 process.stdout.write("\\x1b[?1049h\\x1b[?25l"); process.stdout.on("resize", draw); process.stdin.setRawMode(true); draw();
 process.stdin.on("data", () => { process.stdout.write("\\x1b[?25h\\x1b[?1049l"); process.exit(); });
 `);
-const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), scale });
-const PANE = `app.plugins.plugins["${ID}"].panes.panes.get(app.workspace.getMostRecentLeaf())`;
 
 let page, shots = 0;
 const run = async (line) => { await page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(`${line}\r`)}); return true; })()`); await sleep(700); };
@@ -65,7 +63,6 @@ const WRONG = `(() => {
   if (box.right > outer.right + 0.5) wrong.push("it goes over the edge");
   const elements = element.querySelectorAll(".xterm-rows > div");
   if (elements.length !== rows) wrong.push(elements.length + " rows are drawn, of " + rows);
-  const range = document.createRange();
   for (let y = 0; y < Math.min(rows, elements.length); y++) {
     const line = active.getLine(active.viewportY + y);
     if (!line) continue;
@@ -101,11 +98,22 @@ const sound = async (what, name) => {
   if (name) await shot(name);
   return seen;
 };
+// In the page: the dots of a picture
+const DOTS = `async (data) => {
+  const image = new Image();
+  image.src = "data:image/png;base64," + data;
+  await image.decode();
+  const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+  context.drawImage(image, 0, 0);
+  return context.getImageData(0, 0, image.width, image.height);
+}`;
+// Whether the system has a font
+const has = (family) => page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi_g").width; }; return ["serif", "sans-serif", "monospace"].some((other) => w("'${family}', " + other) !== w(other)); })()`);
 // The picture of the terminal alone, without the scroll bar, which comes and goes
 const picture = async () => {
   await sleep(500);
   const clip = await page.eval(`(() => { document.querySelector(".status-bar").style.visibility = "hidden"; const r = ${PANE}.session.el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width - 24, height: r.height, scale: 1 }; })()`);
-  const { data } = await page.send("Page.captureScreenshot", { format: "png", clip });
+  const data = await page.picture(clip);
   await page.eval(`(() => { document.querySelector(".status-bar").style.visibility = ""; return true; })()`);
   return data;
 };
@@ -115,14 +123,7 @@ const same = async (what, before) => {
   const now = await picture();
   // By how much a dot differs at most, of 255
   const differs = await page.eval(`(async () => {
-    const [one, other] = await Promise.all(${JSON.stringify([before, now])}.map(async (data) => {
-      const image = new Image();
-      image.src = "data:image/png;base64," + data;
-      await image.decode();
-      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
-      context.drawImage(image, 0, 0);
-      return context.getImageData(0, 0, image.width, image.height).data;
-    }));
+    const [one, other] = (await Promise.all(${JSON.stringify([before, now])}.map(${DOTS}))).map(({ data }) => data);
     return one.length === other.length ? one.reduce((most, value, i) => Math.max(most, Math.abs(value - other[i])), 0) : 255;
   })()`);
   check(`${what} the picture is the same`, differs <= 2, differs);
@@ -142,17 +143,11 @@ const gapsNow = async () => {
   return page.eval(`(async () => {
     const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell;
     const outer = session.el.getBoundingClientRect(), box = terminal.element.querySelector(".xterm-screen").getBoundingClientRect();
-    const image = new Image();
-    image.src = "data:image/png;base64,${data}";
-    await image.decode();
-    const canvas = document.createElement("canvas"), ratio = image.width / (outer.width - 24);
-    Object.assign(canvas, { width: image.width, height: image.height });
-    const context = canvas.getContext("2d");
-    context.drawImage(image, 0, 0);
+    const image = await (${DOTS})("${data}"), ratio = image.width / (outer.width - 24), wide = Math.ceil(width * ratio);
     let missing = 0;
     for (let y = Math.ceil((box.y - outer.y + height * 0.6) * ratio); y < (box.y - outer.y + height * (terminal.rows - 0.6)) * ratio; y++) {
-      const { data } = context.getImageData(Math.round((box.x - outer.x) * ratio), y, Math.ceil(width * ratio), 1), light = [];
-      for (let i = 0; i < data.length; i += 4) light.push((data[i] + data[i + 1] + data[i + 2]) / 3);
+      const from = 4 * (y * image.width + Math.round((box.x - outer.x) * ratio)), light = [];
+      for (let i = from; i < from + 4 * wide; i += 4) light.push((image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3);
       if (Math.max(...light) - Math.min(...light) < 40) missing++;
     }
     return ${!MAC} && missing <= terminal.rows ? 0 : missing;
@@ -172,7 +167,7 @@ const strokes = async () => {
   })()`);
   const look = async () => {
     const clip = await page.eval(`(() => { document.querySelector(".status-bar").style.visibility = "hidden"; const r = ${PANE}.session.el.querySelector(".xterm-screen").getBoundingClientRect(), whole = (v) => Math.floor(v * devicePixelRatio) / devicePixelRatio; return Object.assign({ scale: 1 }, ...Object.entries({ x: whole(r.x), y: whole(r.y), width: r.width, height: r.height }).map(([side, v]) => ({ [side]: v * require("electron").webFrame.getZoomFactor() }))); })()`);
-    return (await page.send("Page.captureScreenshot", { format: "png", clip })).data;
+    return page.picture(clip);
   };
   const seen = await look();
   // The whole letters: the same with nothing cut off
@@ -183,14 +178,7 @@ const strokes = async () => {
     const { terminal } = ${PANE}.session, { width, height } = terminal._core._renderService.dimensions.css.cell, box = terminal.element.querySelector(".xterm-screen").getBoundingClientRect(), ratio = devicePixelRatio;
     // Where a height of the terminal is in the picture, which begins at a whole dot, as its rows are drawn
     const dot = (y) => Math.round((box.y + y) * ratio) - Math.floor(box.y * ratio);
-    const [seen, whole] = await Promise.all(${JSON.stringify([seen, whole])}.map(async (data) => {
-      const image = new Image();
-      image.src = "data:image/png;base64," + data;
-      await image.decode();
-      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
-      context.drawImage(image, 0, 0);
-      return context.getImageData(0, 0, image.width, image.height);
-    }));
+    const [seen, whole] = await Promise.all(${JSON.stringify([seen, whole])}.map(${DOTS}));
     // How much ink there is between two heights, in dots, by how far each dot is from the color behind it to that of the letters
     const ink = ({ data, width: wide }, x, cells, from, to, fore, back) => {
       const far = fore.map((v, i) => v - back[i]), full = far.reduce((sum, v) => sum + v * v, 0);
@@ -258,13 +246,10 @@ const cutNow = async () => {
 };
 const metrics = (width, tall, ratio) => page.send("Emulation.setDeviceMetricsOverride", { width, height: tall, deviceScaleFactor: ratio, mobile: false });
 
-all: try {
-  page = await app.connect();
-  await app.hide(page);
-  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await ready(page);
+await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), scale }, async (opened) => {
+  page = opened;
   await metrics(1100, 800, 2);
-  await page.eval(`(async () => { app.workspace.leftSplit.collapse(); await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); await app.plugins.plugins["${ID}"].panes.toggle(); await new Promise((r) => setTimeout(r, 1500)); return true; })()`);
+  await page.eval(`(async () => { app.workspace.leftSplit.collapse(); await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); await ${PANES}.toggle(); await new Promise((r) => setTimeout(r, 1500)); return true; })()`);
   await mixed();
   await page.eval(`(() => { ${PANE}.session.terminal.options.cursorBlink = false; ${PANE}.session.terminal.blur(); return true; })()`);
   if (scale) {
@@ -273,7 +258,7 @@ all: try {
     await height(80);
     check(`there are ${scale} dots a pixel`, await page.eval("devicePixelRatio") === Number(scale), await page.eval("devicePixelRatio"));
     for (const family of fonts ? fonts.split(",") : ["", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Noto Sans Mono CJK KR", "Hack", "Menlo", "Monaco", "SF Mono", "Courier New", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
-      if (family && !await page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi_g").width; }; return ["serif", "sans-serif", "monospace"].some((other) => w("'${family}', " + other) !== w(other)); })()`)) continue;
+      if (family && !await has(family)) continue;
       await settings({ fontFamily: family });
       const cut = await cutNow();
       check(`letters are whole in the font ${family || "of Obsidian"}`, Object.keys(cut).length === 0, cut);
@@ -291,7 +276,7 @@ all: try {
       check(`and a frame has no gap between two rows`, Object.keys(broken).length === 0, broken);
       writeFileSync(join(work, `strokes-${family.replace(/\W+/g, "-") || "own"}-${scale}.json`), JSON.stringify(cut, null, 1));
     }
-    break all;
+    return;
   }
   await sound("as it opens", "first");
 
@@ -308,9 +293,9 @@ all: try {
   await sound("dragged fast to and fro");
   await height(35);
   await same("back at its height", before);
-  for (const wide of [1099, 1000.5, 777, 480, 320]) {
-    await metrics(Math.round(wide), 800, 2);
-    await sound(`a window ${Math.round(wide)} wide`, wide === 320 ? "narrow" : undefined);
+  for (const wide of [1099, 1001, 777, 480, 320]) {
+    await metrics(wide, 800, 2);
+    await sound(`a window ${wide} wide`, wide === 320 ? "narrow" : undefined);
   }
   for (let i = 0; i < 40; i++) await metrics(500 + (i * 137) % 700, 500 + (i * 71) % 400, 2);
   await sound("a window that was resized fast");
@@ -337,7 +322,7 @@ all: try {
   await page.eval(`(async () => { ${PANE}.show(false); return true; })()`);
   await metrics(1100, 800, 2);
   await sleep(300);
-  await page.eval(`(async () => { await app.plugins.plugins["${ID}"].panes.toggle(); ${PANE}.session.terminal.blur(); return true; })()`);
+  await page.eval(`(async () => { await ${PANES}.toggle(); ${PANE}.session.terminal.blur(); return true; })()`);
   await mixed();
   await same("after it changed while the terminal was hidden", before);
 
@@ -393,7 +378,6 @@ all: try {
   await settings({ fontFamily: "" });
   // Letters of two cells, in every font and size: more than an eighth of the cells left empty takes a word apart
   const WIDE = ["가나다뷁", "漢字語鬱", "かなカナ", "「」、。", "ＡＢ（！"];
-  const has = (family) => page.eval(`(() => { const c = document.createElement("canvas").getContext("2d"), w = (f) => { c.font = "100px " + f; return c.measureText("Wi_g").width; }; return ["serif", "sans-serif", "monospace"].some((other) => w("'${family}', " + other) !== w(other)); })()`);
   for (const ratio of [1, 2]) {
     await metrics(1100, 800, ratio);
     for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Noto Mono", "Noto Sans Mono", "Hack", "Menlo", "Monaco", "SF Mono", "Andale Mono", "PT Mono", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
@@ -421,7 +405,6 @@ all: try {
   // Emoji fill their two cells as well, whatever they are made of, and nothing is cut off. Signs of one cell are none of them: as an emoji, one would be twice as wide.
   // The font of Windows has no flags, only the letters of the land
   const EMOJI = ["😀", "✅", "🚀", "⚠️", "❤️", "☑️", "👨‍👩‍👧", "👍🏽", ...(WINDOWS ? [] : ["🇰🇷"]), "1️⃣", "⌚"], SIGNS = ["1", "#", "©", "▶", "✔", "❤"];
-  const seen = async (clip) => (await page.send("Page.captureScreenshot", { format: "png", clip })).data;
   const uncut = async (look) => {
     await page.eval(`(() => { const style = document.createElement("style"); style.id = "uncut"; style.textContent = ".inside-tab-terminal-screen .xterm-rows > div { overflow: visible !important; }"; document.head.append(style); return true; })()`);
     try { return await look(); } finally { await page.eval(`(() => { document.getElementById("uncut").remove(); return true; })()`); }
@@ -467,7 +450,7 @@ all: try {
           // The same picture when a row cuts nothing off
           let cut = true;
           // What is cut off is so every time, and what a shell writes meanwhile is not
-          for (let left = 3; cut && left > 0; left--) cut = await seen(clip) !== await uncut(() => seen(clip));
+          for (let left = 3; cut && left > 0; left--) cut = await page.picture(clip) !== await uncut(() => page.picture(clip));
           if (cut) wrong.push(`cut off at ${fontSize}`);
         }
       }
@@ -508,11 +491,9 @@ all: try {
       const { x, y } = session.el.querySelector(".xterm-rows").getBoundingClientRect();
       return { x, y, width: 2 * width, height: ${NARROW.length} * height, scale: 1 };
     })()`);
-    const { data } = await page.send("Page.captureScreenshot", { format: "png", clip });
+    const data = await page.picture(clip);
     const inks = await page.eval(`(async () => {
-      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob()), context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
-      context.drawImage(image, 0, 0);
-      const { data } = context.getImageData(0, 0, image.width, image.height), row = image.height / ${NARROW.length}, back = [0, 1, 2].map((i) => data[4 * (image.width - 1) + i]);
+      const image = await (${DOTS})("${data}"), { data } = image, row = image.height / ${NARROW.length}, back = [0, 1, 2].map((i) => data[4 * (image.width - 1) + i]);
       return ${JSON.stringify(NARROW)}.map((sign, i) => {
         let end = 0;
         for (let y = Math.round(i * row) + 2; y < Math.round((i + 1) * row) - 2; y++) for (let x = end; x < image.width; x++) if (back.some((v, k) => Math.abs(data[4 * (y * image.width + x) + k] - v) > 60)) end = x + 1;
@@ -607,12 +588,4 @@ all: try {
     check(`nor zoomed to ${factor}`, Object.keys(cut).length === 0, cut);
   }
   await page.eval(`(() => { require("electron").webFrame.setZoomFactor(1); return true; })()`);
-} catch (error) {
-  failures.push(String(error));
-  log("FAIL", error);
-} finally {
-  page?.close();
-  app.stop();
-}
-log(failures.length === 0 ? "ALL OK" : `${failures.length} FAILED`);
-process.exit(failures.length === 0 ? 0 : 1);
+});

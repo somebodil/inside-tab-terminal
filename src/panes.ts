@@ -124,7 +124,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 
 	/** One more terminal in the tab. */
 	async add(): Promise<void> {
-		const leaf = this.focused()?.leaf ?? this.app.workspace.getMostRecentLeaf();
+		const leaf = this.here();
 		if (leaf) await this.show(leaf, true);
 	}
 
@@ -153,7 +153,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 
 	/** Gives the terminals of the tab all of it, and goes to them, or gives them back the height that they had. */
 	async maximize(): Promise<void> {
-		const leaf = this.focused()?.leaf ?? this.app.workspace.getMostRecentLeaf();
+		const leaf = this.here();
 		if (!leaf) return;
 		const pane = this.panes.get(leaf);
 		if (pane?.shown && (pane.maximized || pane.hasFocus())) {
@@ -397,9 +397,14 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		return [...this.panes.values()].find((pane) => pane.hasFocus());
 	}
 
+	/** The tab that one works in, be it in what it shows or in a terminal. */
+	private here(): WorkspaceLeaf | null {
+		return this.focused()?.leaf ?? this.app.workspace.getMostRecentLeaf();
+	}
+
 	/** The one that has the focus, or else that of the tab that one works in, when it is seen. */
 	seen(): Pane | undefined {
-		const leaf = this.app.workspace.getMostRecentLeaf(), pane = this.focused() ?? (leaf ? this.panes.get(leaf) : undefined);
+		const leaf = this.here(), pane = leaf ? this.panes.get(leaf) : undefined;
 		return pane?.shown && pane.session ? pane : undefined;
 	}
 

@@ -22,7 +22,7 @@ function withColors<T>(use: (color: (...variables: string[]) => string) => T): T
 	const used = use((...variables) => {
 		context.clearRect(0, 0, 1, 1);
 		for (const variable of variables) {
-			probe.setCssStyles({ color: `var(${variable})` });
+			probe.style.color = `var(${variable})`;
 			context.fillStyle = getComputedStyle(probe).color;
 			context.fillRect(0, 0, 1, 1);
 		}

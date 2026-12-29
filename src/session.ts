@@ -163,7 +163,7 @@ export class Session {
 			return { cell: parseFloat(screen.style.width) / terminal.cols, font: `${fontFamily} ${fontSize} ${this.el.win.devicePixelRatio}` };
 		});
 		// On a screen with other dots, a row gets another height in the same room.
-		const dots = () => Math.round(parseFloat(screen.style.height) / terminal.rows * this.el.win.devicePixelRatio);
+		const dots = () => Math.round(this.cell * this.el.win.devicePixelRatio);
 		let before = dots();
 		terminal.onRender(() => {
 			this.lift();
@@ -247,7 +247,7 @@ export class Session {
 
 	/** Has the height that its pane will have or had while that comes or goes, whatever is seen of it. */
 	hold(height: number): void {
-		this.el.setCssStyles({ height: `${height}px` });
+		this.el.style.height = `${height}px`;
 		this.fit();
 	}
 
@@ -286,7 +286,7 @@ export class Session {
 	settle(): void {
 		const bottom = this.grown?.bottom ?? null;
 		this.grown = null;
-		this.el.setCssStyles({ height: '' });
+		this.el.style.removeProperty('height');
 		this.fit();
 		if (!this.terminal) return;
 		const { rows, cols } = this.terminal;

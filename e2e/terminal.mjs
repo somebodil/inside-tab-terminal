@@ -2,11 +2,11 @@
 // usage: node e2e/terminal.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. links,look]
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { ID, openObsidian, ready, sleep, stillRun, testVault } from "./obsidian.mjs";
+import { ID, PANE, PANES, inObsidian, sleep, stillRun, testVault } from "./obsidian.mjs";
 
 const [work, pluginDir, obsidian, label, port, chosenParts] = process.argv.slice(2);
 const t = testVault(work, label);
-const { write, bytesOf, check, log, failures } = t;
+const { write, bytesOf, check, log } = t;
 const WINDOWS = process.platform === "win32", MAC = process.platform === "darwin";
 const PROMPT = WINDOWS ? /PS .*>/ : /[$%#]/;
 const CLEAR = WINDOWS ? "cls" : "clear";
@@ -14,9 +14,8 @@ const CLEAR = WINDOWS ? "cls" : "clear";
 write("a.md", "one two\nthree four\nfive six\n");
 write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
-const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, Ä: 222, O: 79 };
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, Ä: 222 };
 const HELD = MAC ? 4 : 2;
 // The keys of a terminal, the same on every system
 const [FIND, NEW, CLOSE, NEXT, PREVIOUS, UP, DOWN] = ["f", "t", "w", "PageDown", "PageUp", "ArrowUp", "ArrowDown"].map((key) => [key, ["Ctrl", "Shift"]]);
@@ -29,9 +28,10 @@ const press = async (page, key, mods = [], code = null) => {
   await page.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, text });
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   await sleep(300);
+  await settled();
 };
-const PANES = `app.plugins.plugins["${ID}"].panes`;
-const PANE = `${PANES}.panes.get(app.workspace.getMostRecentLeaf())`;
+// Until no terminal is on its way to another height: on a busy computer that takes longer
+const settled = () => page.eval(`(async () => { while (app.plugins.plugins["${ID}"]?.panes.all().some((pane) => pane.way)) await new Promise((r) => setTimeout(r, 20)); return true; })()`);
 // The tab that one works in, and its terminals
 const STATE = `(() => {
   const leaf = app.workspace.getMostRecentLeaf(), pane = ${PANES}.panes.get(leaf), tab = leaf.view.containerEl.parentElement;
@@ -107,6 +107,12 @@ const clickText = async (text, modifiers = 0, button = "left") => {
 };
 const typed = async (text) => { await page.send("Input.insertText", { text }); await sleep(150); };
 
+const lastNotice = () => page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+// One tab, with a note and nothing else
+const alone = async () => {
+  await page.eval(`(async () => { ${PANES}.closeAll(); const leaves = []; app.workspace.iterateRootLeaves((l) => { leaves.push(l); }); leaves.slice(1).forEach((l) => l.detach()); app.workspace.setActiveLeaf(leaves[0], { focus: true }); app.workspace.undoHistory.length = 0; await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await open("a.md");
+};
 const focusTerminal = () => page.eval(`(() => { ${PANE}.session.focus(); return true; })()`);
 
 const shell = async () => {
@@ -236,6 +242,9 @@ const height = async () => {
   await press(page, "F12", ["Alt"]);
   await shows(PROMPT);
   const alone = await state(), { line: top } = await holds();
+  await press(page, ...UP);
+  const above = await state();
+  check("there higher does nothing, and the next one still opens as high as before", above.part === alone.part && await page.eval(`app.loadLocalStorage("${ID}-height")`) === kept, { alone, above, kept });
   await drag({ x: top.x, y: top.y + 4 }, 0.5 * whole);
   const half = await state();
   await page.screenshot(join(work, "empty.png"));
@@ -433,8 +442,7 @@ const maximizing = async () => {
   await open("b.md");
   const filled = await look();
   check("in an empty tab, which it has all of, a file that comes is seen", full(empty) && normal(filled, dragged) && filled.file === "b.md", { empty, filled });
-  await page.eval(`(async () => { ${PANES}.closeAll(); const leaves = []; app.workspace.iterateRootLeaves((l) => { leaves.push(l); }); leaves.slice(1).forEach((l) => l.detach()); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
-  await open("a.md");
+  await alone();
   await press(page, "F12", ["Alt"]);
   await shows(PROMPT);
 };
@@ -841,8 +849,6 @@ const reopening = async () => {
   const terminal = async (word) => { await page.eval(`(async () => { await ${PANES}.add(); return true; })()`); await shows(PROMPT); if (word) { await enter(`echo ${word.slice(0, 1)}'${word.slice(1)}'`); await shows(new RegExp(`(^|\n)${word}`)); } };
   // The shells end in their time
   const ended = async (of) => { for (let i = 0; i < (WINDOWS ? 60 : 15) && stillRun(of).length > 0; i++) await sleep(100); return stillRun(of).length === 0; };
-  // One tab, with a note and nothing else
-  const alone = async () => { await page.eval(`(async () => { ${PANES}.closeAll(); const leaves = []; app.workspace.iterateRootLeaves((l) => { leaves.push(l); }); leaves.slice(1).forEach((l) => l.detach()); app.workspace.setActiveLeaf(leaves[0], { focus: true }); app.workspace.undoHistory.length = 0; await new Promise((r) => setTimeout(r, 300)); return true; })()`); await open("a.md"); };
 
   // Two terminals, a program that goes on in the one that is seen
   await alone();
@@ -1103,7 +1109,7 @@ const files = async () => {
   check("a shell that ends takes its terminal along", ended.panes === 0 && ended.inNote, ended);
   await settings({ runCommands: "py: python3" });
   await press(page, "F10", ["Shift"]);
-  const notice = await page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+  const notice = await lastNotice();
   check("a file that no command runs says so", notice?.includes("No command runs a .md file"), notice);
 
   await press(page, "F12", ["Alt"]);
@@ -1263,7 +1269,7 @@ const chosen = async () => {
   check("or all the lines that are selected", !lines.missing && !/nothing|\nb/.test(lines.text), lines);
   await note("\n\n", { line: 1, ch: 0 });
   await press(page, "F9", ["Shift"]);
-  const notice = await page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+  const notice = await lastNotice();
   check("an empty line runs nothing, and says so", notice?.startsWith("Nothing to run"), notice);
   if (!WINDOWS) {
     await focusTerminal();
@@ -1271,7 +1277,7 @@ const chosen = async () => {
     await sleep(500);
     await note("dd", { line: 0, ch: 0 });
     await press(page, "F9", ["Shift"]);
-    const refused = await page.eval(`[...document.querySelectorAll(".notice")].map((n) => n.textContent).pop() ?? null`);
+    const refused = await lastNotice();
     await focusTerminal();
     await press(page, "Enter");
     const untouched = await shows(/^<.*>/m);
@@ -1465,23 +1471,9 @@ const off = async () => {
   }
 };
 
-try {
-  page = await app.connect();
-  await app.hide(page);
-  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  const on = await ready(page);
-  check("the plugin runs", on.includes(ID), on);
+await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) }, async (opened) => {
+  page = opened;
   await shell();
   const parts = { height, moving, maximizing, crossing, hotkeys, several, reopening, files, names, find, links, chosen, drops, selected, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
-  const errors = await page.eval(`window.__errors`);
-  check("no error on the page", errors.length === 0, errors);
-} catch (error) {
-  failures.push(String(error));
-  log("FAIL", error);
-} finally {
-  page?.close();
-  app.stop();
-}
-log(failures.length === 0 ? "ALL OK" : `${failures.length} FAILED`);
-process.exit(failures.length === 0 ? 0 : 1);
+});

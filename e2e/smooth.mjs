@@ -1,35 +1,29 @@
 // How smoothly a terminal inside the desktop app of Obsidian gets higher and lower: whether the line stays under the
-// mouse in every frame, how long the frames take, what a program is told of it, and what is on the screen after it.
+// mouse, how long the frames take, what a program is told of it, and what is on the screen after it.
 // usage: node e2e/smooth.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [how many times slower the computer is made] [parts to run, e.g. empty,lines]
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ID, openObsidian, ready, sleep, testVault } from "./obsidian.mjs";
+import { ID, PANE, PANES, inObsidian, sleep, testVault } from "./obsidian.mjs";
 
 const [work, pluginDir, obsidian, label, port, slower = "1", chosen] = process.argv.slice(2);
 const t = testVault(work, label);
-const { write, check, log, failures } = t;
+const { write, check, log } = t;
 const WINDOWS = process.platform === "win32";
 write("short.md", "one\n");
 // Blocks of all kinds, as they are in a long note
 write("long.md", Array.from({ length: 400 }, (_, i) => `## Part ${i}\n\nSome **words** with \`code\`, a [[short|link]] and 한글도 조금, long enough to be broken into more than one line of the note.\n\n- one\n- two\n\n| a | b |\n| --- | --- |\n| ${i} | x |\n\n\`\`\`js\nconst x = ${i};\n\`\`\`\n`).join("\n"));
-// A program with the whole screen, which draws all of it for every size that it is told, and counts them
-write("full.mjs", `import { writeFileSync } from "node:fs";
-let sizes = 0;
-const draw = () => {
+// A program with the whole screen, which draws all of it for every size that it is told
+write("full.mjs", `const draw = () => {
   const { columns: w, rows: h } = process.stdout;
   let s = "\\x1b[H";
   for (let y = 1; y <= h; y++) s += "\\x1b[" + y + ";1H\\x1b[3" + (y % 7 + 1) + "m" + (" " + y + " of " + h + " ").padEnd(w, "=").slice(0, w) + "\\x1b[0m";
   process.stdout.write(s);
-  writeFileSync("sizes.json", JSON.stringify({ sizes, w, h }));
 };
-process.stdout.write("\\x1b[?1049h\\x1b[?25l"); process.stdout.on("resize", () => { sizes++; draw(); }); process.stdin.setRawMode(true); draw();
+process.stdout.write("\\x1b[?1049h\\x1b[?25l"); process.stdout.on("resize", draw); process.stdin.setRawMode(true); draw();
 process.stdin.on("data", () => { process.stdout.write("\\x1b[?25h\\x1b[?1049l"); process.exit(); });
 `);
-const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) });
-const PANE = `app.plugins.plugins["${ID}"].panes.panes.get(app.workspace.getMostRecentLeaf())`;
 
 let page;
-const wait = (ms) => page.eval(`new Promise((r) => setTimeout(() => r(true), ${ms}))`);
 const run = async (line, ms = 700) => { await page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(`${line}\r`)}); return true; })()`); await sleep(ms); };
 const command = (name) => page.eval(`app.commands.executeCommandById("${ID}:${name}")`);
 
@@ -44,7 +38,9 @@ const WATCH = `(() => {
   addEventListener("pointerdown", press, true);
   addEventListener("pointerup", press, true);
   addEventListener("lostpointercapture", lost, true);
-  const { terminal } = pane.session, resized = terminal.onResize(() => watch.told++);
+  // How often the shell hears of another size
+  const { terminal, shell } = pane.session;
+  shell.sendSize = () => { watch.told++; Object.getPrototypeOf(shell).sendSize.call(shell); };
   const channel = new MessageChannel();
   let last;
   // After the frame is laid out and painted: what it took
@@ -54,7 +50,7 @@ const WATCH = `(() => {
     Object.assign(last, { top, tall: height, text: row?.getBoundingClientRect().top, blank: !terminal.element.querySelector(".xterm-rows").textContent.trim() });
   };
   const frame = (at) => {
-    if (!watch.on) { removeEventListener("pointermove", move, true); removeEventListener("pointerdown", press, true); removeEventListener("pointerup", press, true); removeEventListener("lostpointercapture", lost, true); resized.dispose(); return; }
+    if (!watch.on) { removeEventListener("pointermove", move, true); removeEventListener("pointerdown", press, true); removeEventListener("pointerup", press, true); removeEventListener("lostpointercapture", lost, true); delete shell.sendSize; return; }
     // Where the line is and where the mouse was last, both now: until the frame is painted, the mouse may have gone on
     last = { at, y: watch.y, line: pane.el.getBoundingClientRect().top };
     frames.push(last);
@@ -84,7 +80,7 @@ const told = ({ frames, told: sizes, layout, style, script, task }) => {
   // How far the pane moved in a frame, where it moved
   const moves = frames.slice(1).map((f, i) => Math.abs(f.tall - frames[i].tall)).filter((by) => by > 0.01).sort((a, b) => a - b);
   // Text either stays where it is or goes with the top: what it does beside that is seen as a jump
-  const jumps = frames.slice(1).map((f, i) => Math.min(Math.abs(f.text - frames[i].text), Math.abs(f.text - f.top - frames[i].text + frames[i].top)) || 0).sort((a, b) => a - b);
+  const jumps = frames.slice(1).map((f, i) => Math.min(Math.abs(f.text - frames[i].text), Math.abs(f.text - f.top - frames[i].text + frames[i].top))).filter((by) => !Number.isNaN(by)).sort((a, b) => a - b);
   return {
     blank: frames.filter((f) => f.blank).length,
     jolts: jumps.filter((by) => by > 1).length, jolt: round(jumps.at(-1) ?? 0),
@@ -139,17 +135,14 @@ const dragged = async (name, full) => {
   if (slower === "1") check(`${name}: the line is under the mouse`, all.lag[1] <= 1, all);
   // A program that has the whole screen draws it for its size, and is told of that on the way
   // The console of Windows has empty rows below when it gets higher: there the text goes over from the bottom to the top, little by little
-  if (!full) check(`${name}: the text stands still or goes with the line, and the shell hears of its size once`, all.jolt <= (WINDOWS ? 4 : 1.5) && all.sizes <= 2, all);
+  if (!full) check(`${name}: the text stands still or goes with the line and is never gone, and the shell hears of its size once`, all.jolt <= (WINDOWS ? 4 : 1.5) && all.sizes <= 1 && all.blank === 0, all);
 };
 
-try {
-  page = await app.connect();
-  await app.hide(page);
-  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9368) }, async (opened) => {
+  page = opened;
   await page.send("Performance.enable");
-  await ready(page);
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-  await page.eval(`(async () => { app.workspace.leftSplit.collapse(); await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("short.md")); await app.plugins.plugins["${ID}"].panes.toggle(); await new Promise((r) => setTimeout(r, 2000)); return true; })()`);
+  await page.eval(`(async () => { app.workspace.leftSplit.collapse(); await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("short.md")); await ${PANES}.toggle(); await new Promise((r) => setTimeout(r, 2000)); return true; })()`);
   const still = told(await watched(() => sleep(1000)));
   beat = still.mid;
   log("a frame at rest", JSON.stringify(still));
@@ -189,14 +182,4 @@ try {
     await parts[name]();
   }
   writeFileSync(join(work, "smooth.json"), JSON.stringify(results, null, 1));
-  const errors = await page.eval("window.__errors");
-  check("no errors", errors.length === 0, errors);
-} catch (error) {
-  failures.push(String(error));
-  log("FAIL", error);
-} finally {
-  page?.close();
-  app.stop();
-}
-log(failures.length === 0 ? "all well" : `${failures.length} failed`);
-process.exit(failures.length === 0 ? 0 : 1);
+});

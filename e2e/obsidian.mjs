@@ -5,6 +5,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const ID = "inside-tab-terminal";
+// The terminals of the tabs, and those of the tab that one works in
+export const PANES = `app.plugins.plugins["${ID}"].panes`;
+export const PANE = `${PANES}.panes.get(app.workspace.getMostRecentLeaf())`;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function testVault(work, label) {
@@ -36,9 +39,34 @@ export function stillRun(pids) {
   return all.trim().split(/\r?\n/).filter((line) => line.split(" ").slice(0, 2).some((pid) => pids.includes(Number(pid))));
 }
 
+// Runs a test with the plugin in Obsidian, says what came of it, and ends. What the test returns is run once Obsidian is stopped
+export async function inObsidian(t, options, test) {
+  const app = openObsidian(t, options);
+  let page, after;
+  try {
+    page = await app.connect();
+    await app.hide(page);
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const on = await ready(page);
+    t.check("the plugin runs", on.includes(ID), on);
+    after = await test(page);
+    const errors = await page.eval("window.__errors");
+    t.check("no error on the page", errors.length === 0, errors);
+  } catch (error) {
+    t.failures.push(String(error));
+    t.log("FAIL", error);
+  } finally {
+    page?.close();
+    app.stop();
+  }
+  await after?.();
+  t.log(t.failures.length === 0 ? "ALL OK" : `${t.failures.length} FAILED`);
+  process.exit(t.failures.length === 0 ? 0 : 1);
+}
+
 // Puts the plugin into the vault, opens the vault in Obsidian, and returns the app and a way to stop it
 // (`scale`: the dots to a pixel, as on a screen that has so many. One that is only emulated rounds in another way)
-export function openObsidian(t, { work, pluginDir, obsidian, port, scale }) {
+function openObsidian(t, { work, pluginDir, obsidian, port, scale }) {
   t.write(".obsidian/community-plugins.json", JSON.stringify([ID]));
   t.write(".obsidian/app.json", JSON.stringify({ nativeMenus: false, settingsPopoutWindow: false }));
   for (const file of ["main.js", "manifest.json", "styles.css"]) {
@@ -47,7 +75,9 @@ export function openObsidian(t, { work, pluginDir, obsidian, port, scale }) {
   const profile = join(work, "profile");
   mkdirSync(profile, { recursive: true });
   writeFileSync(join(profile, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000003: { path: t.vault, ts: Date.now(), open: true } }, updateDisabled: true }));
-  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])], { stdio: "ignore", detached: true });
+  // Linux in a container has no locale, and without one Chromium cannot read paths that are not ASCII.
+  const env = process.platform === "linux" ? { LANG: "C.UTF-8", ...process.env } : process.env;
+  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])], { stdio: "ignore", detached: true, env });
   return {
     connect: () => connect(port),
     // Keeps the window of the test out of the way, clear as glass: a minimized one is not drawn, and gives no screenshot.
@@ -107,9 +137,10 @@ async function connect(port) {
                 return result.result.value;
               },
               send,
+              // A picture of the page or of a part of it, as a PNG in base64
+              picture: async (clip) => (await send("Page.captureScreenshot", { format: "png", clip })).data,
               async screenshot(file) {
-                const result = await send("Page.captureScreenshot", { format: "png" });
-                writeFileSync(file, Buffer.from(result.data, "base64"));
+                writeFileSync(file, Buffer.from(await this.picture(), "base64"));
               },
               close: () => ws.close(),
             });
@@ -124,7 +155,7 @@ async function connect(port) {
 }
 
 // Waits for the vault, says yes to trusting its author, and turns the plugin on.
-export const ready = (page) =>
+const ready = (page) =>
   page.eval(`(async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     while (typeof app === "undefined" || !app.workspace || !app.vault) await sleep(50);

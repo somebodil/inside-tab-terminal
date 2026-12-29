@@ -14,7 +14,7 @@ export interface PluginCommand {
 	 * its other plugins. Keys that one gives it work in both.
 	 */
 	readonly place?: 'terminal' | 'note';
-	/** Whether it leaves a key with Ctrl alone to a program that has the whole screen. */
+	/** Whether it leaves a key without Cmd and Shift, such as one with Ctrl alone, to a program that has the whole screen. */
 	readonly yields?: boolean;
 	/** Whether a key that is held does it again and again. */
 	readonly repeatable?: boolean;

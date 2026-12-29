@@ -30,7 +30,8 @@ interface Tab {
 /** The terminals of a tab of Obsidian, in tabs of their own: below what that tab shows, whatever it is by now. */
 export class Pane {
 	readonly leaf: WorkspaceLeaf;
-	readonly el = createDiv({ cls: 'inside-tab-terminal' });
+	// It comes when it is shown.
+	readonly el = createDiv({ cls: 'inside-tab-terminal is-hidden' });
 	// Whether one was last in it, and not in the note above.
 	hadFocus = true;
 	readonly find = new FindBar();
@@ -55,8 +56,6 @@ export class Pane {
 	constructor(leaf: WorkspaceLeaf, height: number, host: PaneHost) {
 		this.leaf = leaf;
 		this.host = host;
-		// It comes when it is shown.
-		this.show(false);
 		this.el.setCssProps({ '--inside-tab-terminal-lowest': `${LOWEST}px` });
 		this.setHeight(height);
 		this.dragBy(this.el.createDiv({ cls: 'inside-tab-terminal-grip' }));
@@ -332,7 +331,7 @@ export class Pane {
 	/** Gives it a height that one chose. In a tab without a file it has all of the tab until then, and again above the highest one. */
 	private give(height: number): void {
 		// Out of all of the tab it only gets lower.
-		if (this.maximized && height > MOST) return;
+		if (this.hasAll && height > MOST) return;
 		this.el.removeClass('is-maximized');
 		this.el.toggleClass('is-sized', height <= MOST);
 		this.height = Math.max(LEAST, Math.min(MOST, height));

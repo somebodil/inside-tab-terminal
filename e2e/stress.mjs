@@ -3,11 +3,11 @@
 // usage: node e2e/stress.mjs <work dir> <folder with main.js, manifest.json, styles.css> <Obsidian program> <label> [cdp port] [parts to run, e.g. speed,finding]
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ID, openObsidian, ready, sleep, stillRun, testVault } from "./obsidian.mjs";
+import { PANE, PANES, inObsidian, sleep, stillRun, testVault } from "./obsidian.mjs";
 
 const [work, pluginDir, obsidian, label, port, chosen] = process.argv.slice(2);
 const t = testVault(work, label);
-const { write, check, log, failures } = t;
+const { write, check, log } = t;
 const WINDOWS = process.platform === "win32";
 const CLEAR = WINDOWS ? "cls" : "clear";
 write("a.md", "one\n");
@@ -32,10 +32,8 @@ next();
 write("told.mjs", `for (const mark of ["", "x;"]) for (const end of ["\\x07", "\\x1b\\\\"]) process.stdout.write("\\x1b]7777;" + mark + "tty;/dev/null 1" + end + "\\x1b]7777;" + mark + "exit;0" + end);
 console.log("DONEtold");
 `);
-const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) });
-const PANES = `app.plugins.plugins["${ID}"].panes`, PANE = `${PANES}.panes.get(app.workspace.getMostRecentLeaf())`;
 
-let page, killed;
+let page;
 const type = (text) => page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(text)}); return true; })()`);
 const until = async (what, seconds = 60) => {
   const start = Date.now();
@@ -282,11 +280,8 @@ const away = async () => {
   await page.eval(`(async () => { const leaf = app.workspace.getMostRecentLeaf(); app.workspace.setActiveLeaf(leaf, { focus: true }); if (!${PANE}) await ${PANES}.add(); return true; })()`);
 };
 
-try {
-  page = await app.connect();
-  await app.hide(page);
-  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await ready(page);
+await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) }, async (opened) => {
+  page = opened;
   await page.eval(`(async () => { await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("a.md")); return true; })()`);
   await page.eval(`(async () => { await ${PANES}.add(); return true; })()`);
   await until(`${LAST}.trim().length > 1`);
@@ -296,19 +291,8 @@ try {
   // One that is still busy, too
   await type("sleep 600\r");
   await sleep(300);
-  killed = async () => {
+  return async () => {
     await sleep(WINDOWS ? 4000 : 1500);
     check("an Obsidian that is killed leaves no shell", shells.length > 0 && stillRun(shells).length === 0, stillRun(shells));
   };
-  const errors = await page.eval(`window.__errors`);
-  check("no error on the page", errors.length === 0, errors);
-} catch (error) {
-  failures.push(String(error));
-  log("FAIL", error);
-} finally {
-  page?.close();
-  app.stop();
-}
-await killed?.();
-log(failures.length === 0 ? "ALL OK" : `${failures.length} FAILED`);
-process.exit(failures.length === 0 ? 0 : 1);
+});

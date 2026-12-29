@@ -1,4 +1,4 @@
-// How fast it gets there: 90 pixels take a sixth of a second.
+// How fast it gets there: 90 pixels take a fifth of a second.
 const PACE = 36;
 // The time of the first frame, in seconds: it moves in that one already. And the longest one: after a break it goes on, and does not leap.
 const FIRST = 1 / 60, LONGEST = 1 / 20;

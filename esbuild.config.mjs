@@ -36,9 +36,9 @@ const context = await esbuild.context({
   bundle: true,
   format: "cjs",
   target: "es2020",
-  // Without it, @xterm/addon-unicode-graphemes unpacks its table as in a browser. A Buffer of Node.js may lie anywhere
-  // in a block of memory, which the addon does not know, and it then never ends.
   plugins: [mendXterm],
+  // Without a Buffer, @xterm/addon-unicode-graphemes unpacks its table as in a browser. One of Node.js may lie anywhere
+  // in a block of memory, which the addon does not know, and it then never ends.
   define: { Buffer: "undefined" },
   loader: { ".woff2": "dataurl" },
   banner: { js: `/*!\nThe letters of Korean in this file are those of D2Coding, under another name (font/hangul.py):\n\n${fontLicense}*/` },

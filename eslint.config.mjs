@@ -15,6 +15,20 @@ export default defineConfig([
     },
   },
   {
+    // The review may run an earlier version of its rules than the newest one, and those up to 0.5.0 take each of
+    // these for a fixed style, a computed value too. `el.style.width = computed` passes in all of them.
+    files: ["src/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.property.name=/^setCss(Props|Styles)$/] > ObjectExpression > Property:not([key.value=/^--/])",
+          message: "Fails the review of the community directory: set `el.style.<property>`, or a custom property (`--name`).",
+        },
+      ],
+    },
+  },
+  {
     // `describe` and `it` of node:test return promises that the test runner takes care of
     files: ["**/*.test.ts"],
     rules: { "@typescript-eslint/no-floating-promises": "off" },
