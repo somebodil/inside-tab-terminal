@@ -1,16 +1,27 @@
+/* They change in every frame of a move, and only the element itself needs them:
+   what is in it, such as every letter of a terminal, is not to be styled again. */
+@property --inside-tab-terminal-height {
+	syntax: "*";
+	inherits: false;
+}
+
+@property --inside-tab-terminal-offset {
+	syntax: "*";
+	inherits: false;
+}
+
 /* The terminals below what their tab shows (pane.ts). */
 .inside-tab-terminal {
 	position: relative;
 	display: flex;
 	flex-direction: column;
 	flex: 0 0 var(--inside-tab-terminal-height);
-	/* A row or two are always seen. */
-	min-height: 110px;
+	min-height: var(--inside-tab-terminal-lowest);
 	border-top: 1px solid var(--divider-color);
 	background-color: var(--background-primary);
 }
 
-.inside-tab-terminal.is-hidden,
+.inside-tab-terminal.is-hidden:not(.is-moving),
 .inside-tab-terminal-find.is-hidden,
 .inside-tab-terminal-screen.is-hidden {
 	display: none;
@@ -34,7 +45,18 @@
 	border-top: none;
 }
 
-.workspace-leaf-content:has(~ .inside-tab-terminal.is-maximized) {
+/* So it is while it comes and goes, and on its way to all of the tab and back:
+   what the tab shows then gets another height only once. */
+.inside-tab-terminal.is-over {
+	position: absolute;
+	z-index: 1;
+	inset: auto 0 0;
+	height: var(--inside-tab-terminal-height);
+	min-height: 0;
+	overflow: hidden;
+}
+
+.workspace-leaf-content:has(~ .inside-tab-terminal:is(.is-maximized, .is-over)) {
 	isolation: isolate;
 }
 
@@ -177,6 +199,11 @@
 	min-height: 0;
 }
 
+/* While it moves, the screens are higher than what is seen of them. */
+.is-moving > .inside-tab-terminal-screens {
+	overflow: hidden;
+}
+
 .inside-tab-terminal-screen {
 	height: 100%;
 }
@@ -189,6 +216,7 @@
    are. The status bar lies over the bottom of the window. */
 .inside-tab-terminal-screen .xterm {
 	height: 100%;
+	transform: translateY(var(--inside-tab-terminal-offset, 0));
 	padding: var(--size-4-2) var(--size-4-1) calc(var(--size-4-6) + var(--size-2-2)) var(--size-4-4);
 }
 

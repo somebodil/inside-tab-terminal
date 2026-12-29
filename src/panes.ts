@@ -9,7 +9,7 @@ import { bringsFiles, pathsOf } from './dropped';
 import { dropWide } from './fonts';
 import { hotkeysOf } from './hotkeys';
 import type { PluginCommand } from './hotkeys';
-import { isHotkey, isOneOf } from './keys';
+import { isHotkey } from './keys';
 import { Pane } from './pane';
 import type { PaneHost } from './pane';
 import { runLine, shellWord } from './shell';
@@ -31,7 +31,11 @@ export const DEFAULT_SHELLS = { mac: '$SHELL -l', windows: 'powershell.exe -NoLo
 
 // The keys that go from tab to tab in Obsidian. On a Mac it has none with PageDown,
 // so there they are the shell's: vim goes from tab to tab with them.
-const TAB_KEYS = SYSTEM === 'mac' ? 'Ctrl+Tab, Ctrl+Shift+Tab' : 'Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageDown, Ctrl+PageUp';
+const TAB_KEYS = [
+	{ modifiers: ['Ctrl'], key: 'Tab' },
+	{ modifiers: ['Ctrl', 'Shift'], key: 'Tab' },
+	...SYSTEM === 'mac' ? [] : ['PageDown', 'PageUp'].map((key) => ({ modifiers: ['Ctrl'], key })),
+];
 
 // Where the height is kept.
 const HEIGHT = 'inside-tab-terminal-height';
@@ -110,7 +114,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	async toggle(): Promise<void> {
 		const pane = this.focused();
 		if (pane) {
-			pane.show(false);
+			pane.show(false, true);
 			this.focusNote(pane.leaf);
 			return;
 		}
@@ -120,20 +124,31 @@ export class Panes extends Component implements SessionHost, PaneHost {
 
 	/** One more terminal in the tab. */
 	async add(): Promise<void> {
-		const leaf = this.app.workspace.getMostRecentLeaf();
+		const leaf = this.focused()?.leaf ?? this.app.workspace.getMostRecentLeaf();
 		if (leaf) await this.show(leaf, true);
 	}
 
-	/** Goes to the field to find words in the terminals of the tab, when they are seen. */
-	find(): void {
-		const leaf = this.app.workspace.getMostRecentLeaf(), pane = leaf && this.panes.get(leaf);
-		if (pane?.shown && pane.session) pane.find.open(pane.session);
+	/** Goes from the terminal to what its tab shows, or from there to the terminal that is seen. */
+	cross(): void {
+		const pane = this.focused();
+		if (!pane) {
+			this.seen()?.session?.focus();
+			return;
+		}
+		pane.maximize(false, true);
+		this.focusNote(pane.leaf);
 	}
 
-	/** Makes the terminals of the tab higher (1) or lower (-1), when they are seen. */
-	resize(by: 1 | -1): void {
-		const leaf = this.app.workspace.getMostRecentLeaf(), pane = leaf && this.panes.get(leaf);
-		if (pane?.shown) pane.resize(by);
+	/** Closes the terminal that is seen. */
+	closeSeen(): void {
+		const session = this.seen()?.session;
+		if (session) this.done(session);
+	}
+
+	/** Goes to the field to find words in the terminals of the tab. */
+	find(): void {
+		const pane = this.seen();
+		if (pane?.session) pane.find.open(pane.session);
 	}
 
 	/** Gives the terminals of the tab all of it, and goes to them, or gives them back the height that they had. */
@@ -142,11 +157,11 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (!leaf) return;
 		const pane = this.panes.get(leaf);
 		if (pane?.shown && (pane.maximized || pane.hasFocus())) {
-			pane.maximize(!pane.maximized);
+			pane.maximize(!pane.maximized, true);
 			return;
 		}
 		await this.show(leaf);
-		this.panes.get(leaf)?.maximize(true);
+		this.panes.get(leaf)?.maximize(true, true);
 	}
 
 	more(pane: Pane): void {
@@ -261,10 +276,10 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		// Turned off meanwhile: nothing would end what opens now.
 		if (!this.on) return null;
 		const pane = this.panes.get(leaf) ?? this.make(leaf);
-		pane.show(true);
-		// One who stays in the note sees it.
-		if (!goes) pane.maximize(false);
 		if (more || !pane.session) pane.add(new Session(this, this.folder(leaf)));
+		// One who stays in the note sees it, and the note is taken to its place in the room that it has then.
+		if (!goes) pane.maximize(false);
+		pane.show(true, goes);
 		const session = pane.session!;
 		await session.open();
 		// Turned off while the wide letters were on their way.
@@ -292,7 +307,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 			if (this.active !== leaf || pane.el.contains(evt.targetNode)) return;
 			pane.hadFocus = false;
 			// Nobody types into what is covered.
-			if (pane.shown) pane.maximize(false);
+			if (pane.shown) pane.maximize(false, true);
 		}, { signal: pane.closed });
 		return pane;
 	}
@@ -301,42 +316,16 @@ export class Panes extends Component implements SessionHost, PaneHost {
 	private pressed(evt: KeyboardEvent, press: KeymapContext): boolean | undefined {
 		const pane = this.focused();
 		if (!pane?.session) return undefined;
-		const { newKeys, closeKeys, findKeys, nextKeys, previousKeys, higherKeys, lowerKeys, maximizeKeys, toggleKeys } = this.host.settings;
-		if (isOneOf(evt, newKeys)) {
-			if (!evt.repeat) this.more(pane);
-			return false;
-		}
-		if (isOneOf(evt, maximizeKeys)) {
-			if (!evt.repeat) void this.maximize();
-			return false;
-		}
-		if (isOneOf(evt, findKeys)) {
-			pane.find.open(pane.session);
-			return false;
-		}
+		const mac = SYSTEM === 'mac', { vkey } = press, { commands } = this.host;
+		const command = commands.find((one) => isHotkey(evt, vkey, hotkeysOf(this.app, one), mac) && !(one.place === 'note' && isHotkey(evt, vkey, one.hotkeys, mac)));
 		// Programs have keys with Ctrl alone: in vim, Ctrl+W goes from window to window.
-		if (isOneOf(evt, closeKeys) && (evt.metaKey || evt.shiftKey || !pane.session.fullScreen())) {
-			if (!evt.repeat) this.done(pane.session);
-			return false;
-		}
-		for (const [keys, by] of [[higherKeys, 1], [lowerKeys, -1]] as const) {
-			if (!isOneOf(evt, keys)) continue;
-			pane.resize(by);
-			return false;
-		}
-		for (const [keys, by] of [[nextKeys, 1], [previousKeys, -1]] as const) {
-			if (!isOneOf(evt, keys)) continue;
-			pane.step(by);
+		if (command && !(command.yields && !evt.metaKey && !evt.shiftKey && pane.session.fullScreen())) {
+			if (!evt.repeat || command.repeatable) command.run();
 			return false;
 		}
 		// No shell has keys with Cmd, and those that go from tab to tab are for the
 		// tabs of Obsidian, however many terminals there are.
-		// What this plugin does by a key of Obsidian's settings, it does here, too.
-		const obsidians = isOneOf(evt, toggleKeys)
-			|| this.host.commands.some(({ id }) => isHotkey(evt, press.vkey, hotkeysOf(this.app, id), SYSTEM === 'mac'))
-			|| (SYSTEM === 'mac' && evt.metaKey)
-			|| isOneOf(evt, TAB_KEYS);
-		if (!obsidians) return true;
+		if (!(mac && evt.metaKey) && !isHotkey(evt, vkey, TAB_KEYS, mac)) return true;
 		this.withoutEditor();
 		return undefined;
 	}
@@ -403,8 +392,15 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		if (pane.hadFocus && this.active === leaf) pane.session?.focus();
 	}
 
-	private focused(): Pane | undefined {
+	/** The one that has the focus. */
+	focused(): Pane | undefined {
 		return [...this.panes.values()].find((pane) => pane.hasFocus());
+	}
+
+	/** The one that has the focus, or else that of the tab that one works in, when it is seen. */
+	seen(): Pane | undefined {
+		const leaf = this.app.workspace.getMostRecentLeaf(), pane = this.focused() ?? (leaf ? this.panes.get(leaf) : undefined);
+		return pane?.shown && pane.session ? pane : undefined;
 	}
 
 	/** Those of the tabs, and of closed ones. */
@@ -422,8 +418,14 @@ export class Panes extends Component implements SessionHost, PaneHost {
 
 	private focusNote(leaf: WorkspaceLeaf): void {
 		this.app.workspace.setActiveLeaf(leaf, { focus: true });
-		// Not every view takes the focus that Obsidian gives it.
-		leaf.view.containerEl.querySelector<HTMLElement>('.cm-content')?.focus();
+		// Not every view takes the focus that Obsidian gives it. An editor does, or else what the tab shows, which then hears
+		// the keys that scroll it.
+		const { containerEl } = leaf.view;
+		containerEl.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true });
+		if (containerEl.contains(containerEl.doc.activeElement)) return;
+		const shown = containerEl.querySelector<HTMLElement>('.view-content > [tabindex], .view-content') ?? containerEl;
+		if (!shown.hasAttribute('tabindex')) shown.tabIndex = -1;
+		shown.focus({ preventScroll: true });
 	}
 
 	private close(pane: Pane): void {

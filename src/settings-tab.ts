@@ -1,7 +1,5 @@
 import { PluginSettingTab } from 'obsidian';
 import type { App, Plugin, SettingDefinition, SettingDefinitionItem } from 'obsidian';
-import { hotkeysOf } from './hotkeys';
-import type { PluginCommand } from './hotkeys';
 import { DEFAULT_SHELLS } from './panes';
 import { DEFAULT_SETTINGS, LONGEST } from './settings';
 import type { Settings } from './settings';
@@ -9,7 +7,6 @@ import type { Settings } from './settings';
 /** The plugin, as far as the settings tab needs it. */
 interface SettingsOwner extends Plugin {
 	readonly settings: Settings;
-	readonly commands: readonly PluginCommand[];
 	changeSettings(changed: Partial<Settings>): Promise<void>;
 }
 
@@ -21,20 +18,6 @@ const text = (key: keyof Settings, name: string, desc: string, placeholder = '')
 
 const shell = (key: keyof Settings, system: string, original: string): SettingDefinition =>
 	text(key, `Shell on ${system}`, `The command line that a new terminal starts on ${system}. Empty for ${original}.`, original);
-
-const KEYS = [
-	text('toggleKeys', 'Show or hide the terminal', 'In a note and in a terminal. Keys are written as Ctrl+Shift+T, with Ctrl, Alt, Shift and Cmd. Separate several with commas.'),
-	text('newKeys', 'In a terminal: one more beside it', 'Empty to leave the key to the shell.'),
-	text('closeKeys', 'In a terminal: close it', 'Empty to leave the key to the shell. A program that has the whole screen, such as vim, still gets a key with Ctrl alone.'),
-	text('nextKeys', 'In a terminal: the next one', 'On Windows and Linux, Ctrl+PageDown goes to the next tab of Obsidian.'),
-	text('previousKeys', 'In a terminal: the one before', 'On Windows and Linux, Ctrl+PageUp goes to the tab of Obsidian before.'),
-	text('higherKeys', 'In a terminal: make it higher', 'The line above it can also be dragged.'),
-	text('lowerKeys', 'In a terminal: make it lower', 'The line above it can also be dragged.'),
-	text('maximizeKeys', 'In a terminal: give it all of the tab, or the height that it had', 'The note is covered, and stays as it is.'),
-	text('findKeys', 'In a terminal: find', 'Empty to leave the key to the shell.'),
-	text('runKeys', 'Run the file in the terminal', 'In a terminal these keys go to the shell.'),
-	text('runTextKeys', 'Run the selected text or the line in the terminal', 'In a terminal these keys go to the shell.'),
-];
 
 const GROUPS = [
 	group('Look',
@@ -84,13 +67,6 @@ export class SettingsPage extends PluginSettingTab {
 	}
 
 	override getSettingDefinitions(): SettingDefinitionItem[] {
-		// What is set under Hotkeys is asked for each time that the row is drawn.
-		return [group('Keys', { name: 'Hotkeys of Obsidian', render: (setting) => { setting.setDesc(this.hotkeys()); } }, ...KEYS), ...GROUPS];
-	}
-
-	/** Says which commands have keys under Hotkeys. */
-	private hotkeys(): string {
-		const set = this.owner.commands.map(({ id, name }) => ({ name, keys: hotkeysOf(this.app, id).map(({ modifiers, key }) => [...modifiers, key].join('+')) })).filter(({ keys }) => keys.length > 0);
-		return `Keys that you give the commands of this plugin under Hotkeys work in a note and in a terminal, beside those below. ${set.length === 0 ? 'None is set.' : `Set are ${set.map(({ name, keys }) => `${keys.join(', ')} (${name})`).join('; ')}.`}`;
+		return GROUPS;
 	}
 }

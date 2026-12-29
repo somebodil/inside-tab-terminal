@@ -213,6 +213,7 @@ export class Shell {
 	}
 
 	resize(columns: number, rows: number): void {
+		if (columns === this.size[0] && rows === this.size[1]) return;
 		this.size = [columns, rows];
 		this.sendSize();
 	}

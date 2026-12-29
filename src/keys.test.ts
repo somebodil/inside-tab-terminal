@@ -1,43 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isHotkey, isOneOf } from './keys.ts';
+import { hotkeysIn, isHotkey } from './keys.ts';
 import type { KeyPress } from './keys.ts';
 
 const press = (key: string, code: string, held: Partial<KeyPress> = {}): KeyPress =>
 	({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...held });
-
-test('a key press is one of a list, with these modifiers and no others', () => {
-	const keys = 'F12, Alt+F12, Ctrl+Shift+T';
-	assert.ok(isOneOf(press('F12', 'F12'), keys));
-	assert.ok(isOneOf(press('F12', 'F12', { altKey: true }), keys));
-	assert.ok(!isOneOf(press('F12', 'F12', { ctrlKey: true }), keys));
-	assert.ok(isOneOf(press('T', 'KeyT', { ctrlKey: true, shiftKey: true }), keys));
-	assert.ok(!isOneOf(press('t', 'KeyT', { ctrlKey: true }), keys));
-	assert.ok(!isOneOf(press('t', 'KeyT'), keys));
-});
-
-test('a key is the same one with Korean input, and however it is written', () => {
-	assert.ok(isOneOf(press('ㅈ', 'KeyW', { ctrlKey: true }), 'Ctrl+W'));
-	assert.ok(isOneOf(press('ㅉ', 'KeyW', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+W'));
-	assert.ok(isOneOf(press('w', 'KeyW', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+W'));
-	assert.ok(isOneOf(press('t', 'KeyT', { metaKey: true }), 'command + t'.replaceAll(' ', '')));
-	assert.ok(isOneOf(press('T', 'KeyT', { ctrlKey: true, shiftKey: true }), ' shift+control+t '));
-	assert.ok(isOneOf(press('}', 'BracketRight', { metaKey: true, shiftKey: true }), 'Cmd+Shift+]'));
-});
-
-test('the key with the quotes is written with either of them', () => {
-	for (const keys of ['Ctrl+Shift+\'', 'Ctrl+Shift+"']) {
-		assert.ok(isOneOf(press('"', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
-		assert.ok(isOneOf(press('\'', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
-		assert.ok(isOneOf(press('Ä', 'Quote', { ctrlKey: true, shiftKey: true }), keys));
-		assert.ok(!isOneOf(press('\'', 'Quote', { ctrlKey: true }), keys));
-	}
-});
-
-test('an arrow is written as it is printed on its key', () => {
-	assert.ok(isOneOf(press('ArrowUp', 'ArrowUp', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Up'));
-	assert.ok(!isOneOf(press('ArrowDown', 'ArrowDown', { ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Up'));
-});
 
 test('a key that Obsidian has for a command is the same one here', () => {
 	const mod = [{ modifiers: ['Mod', 'Shift'], key: 'K' }];
@@ -51,7 +18,29 @@ test('a key that Obsidian has for a command is the same one here', () => {
 	assert.ok(!isHotkey(press('r', 'KeyR', { ctrlKey: true }), 'R', [], false));
 });
 
-test('no keys are no key', () => {
-	assert.ok(!isOneOf(press('w', 'KeyW', { ctrlKey: true }), ''));
-	assert.ok(!isOneOf(press('Control', 'ControlLeft', { ctrlKey: true }), ''));
+test('Ctrl and Cmd are two keys on a Mac', () => {
+	const own = [{ modifiers: ['Ctrl', 'Shift'], key: 'T' }], meta = [{ modifiers: ['Meta'], key: 'Escape' }];
+	assert.ok(isHotkey(press('T', 'KeyT', { ctrlKey: true, shiftKey: true }), 'T', own, true));
+	assert.ok(!isHotkey(press('T', 'KeyT', { metaKey: true, shiftKey: true }), 'T', own, true));
+	assert.ok([true, false].every((mac) => isHotkey(press('Escape', 'Escape', { metaKey: true }), 'Escape', meta, mac)));
+	assert.ok(!isHotkey(press('Escape', 'Escape'), 'Escape', meta, true));
+});
+
+test('the key with the quotes is the same one with Shift, which has it type the other', () => {
+	const own = [{ modifiers: ['Ctrl', 'Shift'], key: '\'' }];
+	assert.ok(isHotkey(press('"', 'Quote', { ctrlKey: true, shiftKey: true }), '\'', own, false));
+	assert.ok(!isHotkey(press('\'', 'Quote', { ctrlKey: true }), '\'', own, false));
+});
+
+test('while a letter is put together the key is known by its place', () => {
+	assert.ok(isHotkey(press('Process', 'KeyT', { ctrlKey: true, shiftKey: true }), 'Key229', [{ modifiers: ['Ctrl', 'Shift'], key: 'T' }], false));
+	assert.ok(isHotkey(press('Process', 'Escape', { metaKey: true }), 'Key229', [{ modifiers: ['Meta'], key: 'Escape' }], false));
+});
+
+test('the keys that the settings had until 0.8', () => {
+	assert.deepEqual(hotkeysIn(' ctrl+Shift+"  , F12, Cmd+up,'), [
+		{ modifiers: ['Ctrl', 'Shift'], key: '\'' }, { modifiers: [], key: 'F12' }, { modifiers: ['Meta'], key: 'ArrowUp' },
+	]);
+	assert.deepEqual(hotkeysIn('Ctrl+w'), [{ modifiers: ['Ctrl'], key: 'W' }]);
+	assert.deepEqual(hotkeysIn(''), []);
 });

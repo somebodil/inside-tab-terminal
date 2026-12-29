@@ -16,7 +16,7 @@ write("b.md", "another note\n");
 write("sub/run.md", "console.log('ran', 1);\n");
 const app = openObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) });
 
-const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, O: 79 };
+const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, Ä: 222, O: 79 };
 const HELD = MAC ? 4 : 2;
 // The keys of a terminal, the same on every system
 const [FIND, NEW, CLOSE, NEXT, PREVIOUS, UP, DOWN] = ["f", "t", "w", "PageDown", "PageUp", "ArrowUp", "ArrowDown"].map((key) => [key, ["Ctrl", "Shift"]]);
@@ -439,29 +439,45 @@ const maximizing = async () => {
   await shows(PROMPT);
 };
 
-// The keys that one gives the commands in the settings of Obsidian
+// The keys of the commands, which are those that Obsidian has under Hotkeys
 const hotkeys = async () => {
   const give = (command, ...keys) => page.eval(`(() => { app.hotkeyManager.setHotkeys("${command}", ${JSON.stringify(keys)}); return true; })()`);
+  const reset = (...commands) => page.eval(`(() => { for (const id of ${JSON.stringify(commands)}) app.hotkeyManager.removeHotkeys(id); return true; })()`);
   const took = async (...key) => { const before = await state(); await press(page, ...key); const after = await state(); return { before, after, hid: before.shown && !after.shown && after.inNote, showed: !before.shown && after.shown && after.inTerminal }; };
+  const intoNote = () => page.eval(`(() => { app.workspace.getMostRecentLeaf().view.editor.focus(); return true; })()`);
   await open("a.md");
+  await focusTerminal();
+  const listed = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("hotkeys"); await new Promise((r) => setTimeout(r, 300)); const field = document.querySelector(".modal.mod-settings input[type=search]:last-of-type, .hotkey-search-container input"); field.value = "terminal"; field.dispatchEvent(new Event("input")); await new Promise((r) => setTimeout(r, 500)); const rows = [...document.querySelectorAll(".modal.mod-settings .setting-item")].map((r) => [r.querySelector(".setting-item-name")?.textContent ?? "", [...r.querySelectorAll(".setting-hotkey")].map((k) => k.textContent.trim())]).filter(([name]) => name.includes("${ID}") || /inside.tab.terminal/i.test(name)); return rows; })()`);
+  await page.screenshot(join(work, "hotkeys.png"));
+  await page.eval(`(() => { app.setting.close(); return true; })()`);
+  const without = listed.filter(([, keys]) => keys.length === 0);
+  check("each of the commands has a key under Hotkeys as it comes", listed.length === 12 && without.length === 0, listed);
   await focusTerminal();
   await give(`${ID}:toggle`, { modifiers: ["Mod", "Shift"], key: "K" });
   const MOD = [MAC ? "Meta" : "Ctrl", "Shift"];
   const hid = await took("K", MOD), showed = await took("K", MOD);
-  check("a key given to the command under Hotkeys hides the terminal from within, and shows it from the note", hid.hid && showed.showed, { hid, showed });
+  check("a key given to the command there hides the terminal from within, and shows it from the note", hid.hid && showed.showed, { hid, showed });
   const korean = await took("ㅏ", MOD, "KeyK"), back = await took("ㅏ", MOD, "KeyK");
   check("also while one writes Korean", korean.hid && back.showed, { korean, back });
   await give(`${ID}:toggle`, { modifiers: ["Alt"], key: "J" }, { modifiers: [], key: "F8" });
-  const old = await took("K", MOD), other = await took("j", ["Alt"]), second = await took("F8");
-  check("another one works at once, two as well, and the one before no more", old.after.shown && old.after.inTerminal && other.hid && second.showed, { old, other, second });
+  const old = await took("K", MOD), first = await took("F12", ["Alt"]), other = await took("j", ["Alt"]), second = await took("F8");
+  check("another one works at once, two as well, and those before no more, that of the plugin neither", [old, first].every((s) => s.after.shown && s.after.inTerminal) && other.hid && second.showed, { old, first, other, second });
+  await reset(`${ID}:toggle`);
   const own = await took("F12", ["Alt"]), again = await took("F12", ["Alt"]);
-  check("and that of the settings still does", own.hid && again.showed, { own, again });
+  check("set back, it has its own again", own.hid && again.showed, { own, again });
   // For Obsidian, a key of the shell: it stays one
   await give("command-palette:open", { modifiers: ["Ctrl"], key: "R" });
   await press(page, "r", ["Ctrl"]);
   const shell = await state();
   await press(page, "c", ["Ctrl"]);
   check("a key given to another command stays with the shell", !shell.prompt && shell.inTerminal, shell);
+  // One that was taken away
+  await give(`${ID}:find`);
+  await give(`${ID}:new`);
+  await press(page, ...FIND);
+  await press(page, ...NEW);
+  const gone = await finding(), one = await state();
+  check("a key that one took from a command does nothing in the terminal", !gone.open && one.names.length === 1 && one.inTerminal, { gone, one });
   await give(`${ID}:new`, { modifiers: ["Alt"], key: "N" });
   await give(`${ID}:find`, { modifiers: ["Alt"], key: "G" });
   await press(page, "n", ["Alt"]);
@@ -471,15 +487,248 @@ const hotkeys = async () => {
   const field = await finding();
   await press(page, "Escape");
   check("the other commands of the plugin have theirs in the terminal, too", two.names.length === 2 && two.inTerminal && field.inField, { two, field });
+  await intoNote();
+  await press(page, "g", ["Alt"]);
+  const noted = await finding();
+  await press(page, "Escape");
+  check("and those that one gave them also in the note", noted.inField, noted);
   await press(page, ...CLOSE);
-  const said = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const said = document.querySelector(".modal.mod-settings .vertical-tab-content .setting-item:not(.setting-item-heading) .setting-item-description").textContent; app.setting.close(); return said; })()`);
-  check("the settings of the plugin say which keys Hotkeys has", said.includes("Alt+J, F8 (Show or hide the terminal); Alt+N (New terminal)"), said);
-  // A version of Obsidian that keeps them in another way
-  await page.eval(`(() => { app.hotkeyManager.getHotkeys = undefined; return true; })()`);
+  await reset(`${ID}:new`, `${ID}:find`, "command-palette:open");
+
+  // The same keys of others: in the terminal they are its own, and in the note those of the others
+  await page.eval(`(() => { window.__others = []; for (const [id, key] of [["find", "F"], ["new", "T"], ["close", "W"], ["higher", "ArrowUp"], ["maximize", "'"]]) app.commands.addCommand({ id: "other:" + id, name: id, hotkeys: [{ modifiers: ["Ctrl", "Shift"], key }], callback: () => { window.__others.push(id); } }); return true; })()`);
+  const others = () => page.eval(`window.__others.splice(0)`);
+  // On Windows and Linux three of them are Obsidian's: one closes the window
+  await page.eval(`(() => { for (const id of ["workspace:close-window", "workspace:undo-close-pane", "global-search:open"]) app.hotkeyManager.setHotkeys(id, []); return true; })()`);
+  await intoNote();
+  const before = await state();
+  for (const key of [FIND, NEW, CLOSE, UP, MAXIMIZE]) await press(page, ...key);
+  const theirs = await others(), after = await state();
+  check("in the note, a key that another plugin has as well is that of the other", theirs.join() === "find,new,close,higher,maximize" && after.names.join() === before.names.join() && after.part === before.part && after.inNote, { theirs, before, after });
   await focusTerminal();
-  const without = await took("F12", ["Alt"]), shown = await took("F12", ["Alt"]);
-  await page.eval(`(() => { delete app.hotkeyManager.getHotkeys; for (const id of ["${ID}:toggle", "${ID}:new", "${ID}:find", "command-palette:open"]) app.hotkeyManager.removeHotkeys(id); return true; })()`);
-  check("without them the keys of the settings work all the same", without.hid && shown.showed, { without, shown });
+  await press(page, ...FIND);
+  const mine = await finding();
+  await press(page, "Escape");
+  await press(page, ...UP);
+  await press(page, ...DOWN);
+  await press(page, ...NEW);
+  await shows(PROMPT);
+  const more = await state();
+  await press(page, ...CLOSE);
+  const less = await state(), none = await others();
+  check("in the terminal it is that of the terminal", mine.inField && more.names.length === 2 && less.names.length === 1 && none.length === 0, { mine, more, less, none });
+  await page.eval(`(() => { for (const id of ["find", "new", "close", "higher", "maximize"]) { app.commands.removeCommand("other:" + id); } return true; })()`);
+  await reset("workspace:close-window", "workspace:undo-close-pane", "global-search:open");
+  // From the list of commands, in the note
+  await intoNote();
+  const run = async (id) => { await page.eval(`(() => { app.commands.executeCommandById("${ID}:${id}"); return true; })()`); await sleep(400); return state(); };
+  const added = await run("new"), previous = await run("previous"), next = await run("next"), closed = await run("close");
+  check("every command can be run from the note, too", added.names.length === 2 && previous.names[0].endsWith("*") && next.names[1].endsWith("*") && closed.names.length === 1, { added, previous, next, closed });
+
+  // A version of Obsidian that keeps them in another way
+  await page.eval(`(() => { app.hotkeyManager.getHotkeys = app.hotkeyManager.getDefaultHotkeys = undefined; return true; })()`);
+  await focusTerminal();
+  await press(page, ...FIND);
+  const unknown = await finding();
+  await press(page, "Escape");
+  await page.eval(`(() => { delete app.hotkeyManager.getHotkeys; delete app.hotkeyManager.getDefaultHotkeys; return true; })()`);
+  check("where Obsidian does not tell them, they are as they come", unknown.inField, unknown);
+
+  // The keys that the settings had until 0.8
+  const moved = await page.eval(`(async () => {
+    const plugin = app.plugins.plugins["${ID}"];
+    app.hotkeyManager.setHotkeys("${ID}:lower", [{ modifiers: ["Alt"], key: "L" }]);
+    await plugin.saveData({ fontSize: 15, toggleKeys: "Ctrl+Shift+Up, F7", closeKeys: "", lowerKeys: "F6" });
+    await app.plugins.disablePlugin("${ID}");
+    await app.plugins.enablePlugin("${ID}");
+    await new Promise((r) => setTimeout(r, 300));
+    const keys = Object.fromEntries(["toggle", "close", "lower", "new"].map((id) => [id, app.hotkeyManager.getHotkeys("${ID}:" + id) ?? null]));
+    const out = { keys, left: await app.plugins.plugins["${ID}"].loadData(), file: JSON.parse(await app.vault.adapter.read(".obsidian/hotkeys.json"))["${ID}:toggle"], size: app.plugins.plugins["${ID}"].settings.fontSize };
+    for (const id of ["toggle", "close", "lower"]) app.hotkeyManager.removeHotkeys("${ID}:" + id);
+    await app.hotkeyManager.save();
+    await app.plugins.plugins["${ID}"].changeSettings({ fontSize: 14 });
+    return out;
+  })()`);
+  check("keys that one had changed in the settings are under Hotkeys now, but where there are some", JSON.stringify(moved) === JSON.stringify({
+    keys: { toggle: [{ modifiers: ["Ctrl", "Shift"], key: "ArrowUp" }, { modifiers: [], key: "F7" }], close: [], lower: [{ modifiers: ["Alt"], key: "L" }], new: null },
+    left: { fontSize: 15 }, file: [{ modifiers: ["Ctrl", "Shift"], key: "ArrowUp" }, { modifiers: [], key: "F7" }], size: 15,
+  }), moved);
+  await open("a.md");
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+};
+
+// The key that goes from the terminal to the note and back
+const crossing = async () => {
+  const CROSS = ["Escape", ["Meta"]];
+  const note = () => page.eval(`(() => { const { view } = app.workspace.getMostRecentLeaf(), { editor } = view; return { cursor: editor?.getCursor(), top: Math.round(view.containerEl.querySelector(".cm-scroller")?.scrollTop ?? -1) }; })()`);
+  write("tall.md", Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n"));
+  await sleep(500);
+  await open("tall.md");
+  await page.eval(`(async () => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setCursor(150, 3); editor.scrollIntoView({ from: { line: 150, ch: 0 }, to: { line: 150, ch: 0 } }, true); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await focusTerminal();
+  const before = await note(), had = await state();
+  await press(page, ...CROSS);
+  const there = await state(), after = await note();
+  check("Cmd or Win+Esc goes from the terminal to the note, where that was, and the terminal stays", had.inTerminal && there.inNote && there.shown && Math.abs(there.part - had.part) < 0.001 && JSON.stringify(before) === JSON.stringify(after) && after.top > 0, { had, there, before, after });
+  await press(page, ...CROSS);
+  const back = await state();
+  check("and back", back.inTerminal && JSON.stringify(await note()) === JSON.stringify(before), back);
+  await press(page, ...MAXIMIZE);
+  const most = await state();
+  await press(page, ...CROSS);
+  const seen = await state();
+  check("from all of the tab, which gets its height back", most.part > 0.95 && seen.inNote && Math.abs(seen.part - had.part) < 0.01, { most, seen });
+  await press(page, ...CROSS);
+  if (!WINDOWS) {
+    await enter("clear; cat -v");
+    await sleep(300);
+    await press(page, ...CROSS);
+    await press(page, ...CROSS);
+    await press(page, "Enter");
+    const cat = await screen();
+    await press(page, "c", ["Ctrl"]);
+    check("the shell hears nothing of it", !cat.text.replace("cat -v", "").includes("^["), cat);
+    await enter("printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'");
+    await sleep(400);
+    await press(page, ...CROSS);
+    const vim = await state();
+    await press(page, ...CROSS);
+    const again = await state();
+    await press(page, "Enter");
+    check("also while a program has the whole screen", vim.inNote && again.inTerminal, { vim, again });
+  }
+  // A letter of Korean that is not finished
+  await enter(CLEAR);
+  await sleep(300);
+  await page.send("Input.insertText", { text: "echo " });
+  await page.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+  await sleep(100);
+  await press(page, ...CROSS);
+  const away = await state(), noted = await page.eval(`app.workspace.getMostRecentLeaf().view.editor.getLine(150)`);
+  await press(page, ...CROSS);
+  await press(page, "Enter");
+  const letter = await shows(/\n한$/m);
+  check("a letter that is not finished is there once, and in the terminal", away.inNote && noted === "line 150" && !letter.missing && !letter.text.includes("한한"), { away, noted, letter });
+  // Of two terminals, the one that was seen
+  await press(page, ...NEW);
+  await shows(PROMPT);
+  await press(page, ...PREVIOUS);
+  await press(page, ...CROSS);
+  await press(page, ...CROSS);
+  const two = await state();
+  check("of two terminals it goes to the one that is seen", two.names[0].endsWith("*") && two.inTerminal, two);
+  await press(page, ...NEXT);
+  await press(page, ...CLOSE);
+  // Other views
+  const places = {};
+  const view = async (name, make) => {
+    await page.eval(`(async () => { const leaf = app.workspace.getMostRecentLeaf(); ${make}; await new Promise((r) => setTimeout(r, 600)); return true; })()`);
+    await focusTerminal();
+    await press(page, ...CROSS);
+    const out = await page.eval(`(() => { const { view } = app.workspace.getMostRecentLeaf(); return { inside: view.containerEl.contains(document.activeElement), shown: ${PANE}.shown, outline: getComputedStyle(document.activeElement).outlineStyle, el: document.activeElement.className }; })()`);
+    await press(page, ...CROSS);
+    places[name] = { ...out, back: (await state()).inTerminal };
+  };
+  await view("read", `await leaf.view.setState({ ...leaf.view.getState(), mode: "preview" }, {})`);
+  await view("graph", `await leaf.setViewState({ type: "graph" })`);
+  await view("empty", `await leaf.setViewState({ type: "empty" }); ${PANE}.setHeight(40); ${PANE}.el.addClass("is-sized")`);
+  check("it goes to a note that is read, a graph and an empty tab as well, and back", Object.values(places).every((p) => p.inside && p.shown && p.back && p.outline === "none"), places);
+  await open("a.md");
+  // Hidden, or none
+  await focusTerminal();
+  await press(page, "F12", ["Alt"]);
+  await page.eval(`(() => { window.__left = null; window.addEventListener("keydown", window.__heard = (evt) => { if (evt.key === "Escape") window.__left = !evt.defaultPrevented; }); return true; })()`);
+  await press(page, ...CROSS);
+  const hidden = await state(), left = await page.eval(`(() => { window.removeEventListener("keydown", window.__heard); return window.__left; })()`);
+  check("with the terminal hidden the key is left alone", !hidden.shown && hidden.inNote && left === true, { hidden, left });
+  await press(page, "F12", ["Alt"]);
+};
+
+// What stays as it is while the terminal gets higher and lower, and what is as it should be after that
+const moving = async () => {
+  await open("a.md");
+  await focusTerminal();
+  await enter(WINDOWS ? "cls; 1..400 | % { \"row $_ .\" }" : "clear; seq -f 'row %g .' 1 400");
+  await shows(/row 400 \./);
+  await sleep(300);
+  const seen = () => page.eval(`(() => {
+    const { session } = ${PANE}, { terminal, shell } = session, { active } = terminal.buffer, rows = [...terminal.element.querySelectorAll(".xterm-rows > div")];
+    const box = ${PANE}.el.querySelector(".inside-tab-terminal-screens").getBoundingClientRect(), whole = rows.filter((row) => { const r = row.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; });
+    return { rows: terminal.rows, told: shell.size, y: active.viewportY, base: active.baseY, first: whole[0]?.textContent.trim(), last: whole.at(-1)?.textContent.trim(), at: whole.at(-1)?.getBoundingClientRect().bottom, selected: terminal.getSelection(), drawn: terminal.element.querySelectorAll(".xterm-selection > div").length, moving: ${PANE}.way, over: ${PANE}.el.className };
+  })()`);
+  const right = (s) => s.told[1] === s.rows && s.moving === null && !/is-(moving|over)/.test(s.over);
+  // How often the shell hears of a size, and where the last row is meanwhile
+  await page.eval(`(() => { const { shell } = ${PANE}.session, { resize } = shell; window.__told = 0; shell.resize = function (...size) { if (size[1] !== this.size[1]) window.__told++; return resize.apply(this, size); }; return true; })()`);
+  const pull = async (parts) => {
+    const { line, whole } = await holds(), send = (type, y, buttons) => page.send("Input.dispatchMouseEvent", { type, x: line.x, y, button: "left", buttons, clickCount: 1 }), at = [];
+    await send("mousePressed", line.y, 1);
+    for (const part of parts) for (let i = 1; i <= 6; i++) {
+      await send("mouseMoved", line.y - part * whole * i / 6, 1);
+      await sleep(20);
+      at.push((await seen()).at);
+    }
+    await send("mouseReleased", line.y - parts.at(-1) * whole, 0);
+    await sleep(300);
+    return at;
+  };
+  const before = await seen();
+  const at = await pull([0.3]), higher = await seen(), told = await page.eval(`window.__told`);
+  const still = Math.max(...at.slice(2), higher.at) - Math.min(...at.slice(2), higher.at);
+  // The console of Windows takes no lines back from above
+  if (!WINDOWS) check("while it is dragged higher the last row stands still, and more is seen above", still <= 1 && higher.rows > before.rows && higher.last === before.last && higher.y === higher.base, { still, at, before, higher });
+  check("the shell hears of its size once, when that is settled", told === 1 && right(higher), { told, higher });
+  await pull([-0.3]);
+  const lower = await seen();
+  check("and as high as before it shows the same, at the same place", lower.rows === before.rows && lower.last === before.last && lower.first === before.first && Math.abs(lower.at - before.at) <= 1 && right(lower), { before, lower });
+  // In the middle of what was shown, with some of it selected
+  await page.eval(`(() => { const { terminal } = ${PANE}.session; terminal.scrollToLine(150); terminal.select(0, 152, 40); return true; })()`);
+  await sleep(200);
+  const middle = await seen();
+  await pull([0.2, -0.05, 0.25]);
+  const pulled = await seen();
+  for (const key of [UP, DOWN, DOWN, UP]) await press(page, ...key);
+  await press(page, ...MAXIMIZE);
+  const most = await seen();
+  await press(page, ...MAXIMIZE);
+  const after = await seen();
+  check("one who had scrolled up is still there, and what was selected is", [pulled, most, after].every((s) => right(s) && s.last === middle.last && s.selected === middle.selected && s.drawn > 0) && middle.y === 150, { middle, pulled, most, after });
+  await pull([-0.25]);
+  const { x, y } = await page.eval(`(() => { const r = ${PANE}.session.el.getBoundingClientRect(); return { x: r.x + 80, y: r.y + r.height / 2 }; })()`), start = await seen();
+  await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 60 });
+  await sleep(400);
+  const wheeled = await seen();
+  check("and the wheel goes on from there", wheeled.y > start.y && wheeled.y - start.y < 12, { start, wheeled });
+  await page.eval(`(() => { const { terminal } = ${PANE}.session; terminal.clearSelection(); terminal.scrollToBottom(); return true; })()`);
+  if (!WINDOWS) {
+    // A prompt of several rows, drawn again for every size
+    await enter("if command -v zsh; then exec zsh -f; else exec bash --norc; fi");
+    await sleep(500);
+    await enter("PS1=$'one ---\\ntwo ---\\n$ '; clear");
+    await sleep(400);
+    await pull([0.25, -0.1, 0.2, 0]);
+    for (const key of [UP, UP, DOWN, DOWN]) await press(page, ...key);
+    const prompt = await screen();
+    check("a prompt of several rows is there once", prompt.text.split("one ---").length === 2 && prompt.text.split("two ---").length === 2, prompt);
+  }
+  // Keys, one after the other before the first is done
+  const keyed = await state();
+  for (let i = 0; i < 3; i++) await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38, modifiers: 10, autoRepeat: i > 0 });
+  const midway = await page.eval(`(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return ${PANE}.el.getBoundingClientRect().height / ${PANE}.el.parentElement.getBoundingClientRect().height; })()`);
+  await sleep(500);
+  const reached = await state();
+  check("a key that is held goes on from where it is, and all of its steps count", Math.abs(reached.part - Math.min(0.9, keyed.part + 0.3)) < 0.01 && midway < reached.part - 0.02 && right(await seen()), { keyed, midway, reached });
+  for (let i = 0; i < 3; i++) await press(page, ...DOWN);
+  // One who wants no movement, as the system has it
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const calm = await page.eval(`(() => { const pane = ${PANE}, height = () => pane.el.getBoundingClientRect().height / pane.el.parentElement.getBoundingClientRect().height, out = []; pane.maximize(true, true); out.push(height()); pane.maximize(false, true); out.push(height()); pane.show(false, true); out.push(height()); pane.show(true, true); out.push(height()); return out; })()`);
+  await page.send("Emulation.setEmulatedMedia", { features: [] });
+  check("where the system has less motion, all of it is at once", calm[0] > 0.99 && Math.abs(calm[1] - keyed.part) < 0.01 && calm[2] === 0 && Math.abs(calm[3] - keyed.part) < 0.01, { calm, keyed });
+  // Hidden and shown again before it is gone
+  await page.eval(`(async () => { const pane = ${PANE}; pane.show(false, true); await new Promise((r) => setTimeout(r, 60)); pane.show(true, true); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  const turned = await state();
+  check("one that is shown again on its way out is as it was", turned.shown && Math.abs(turned.part - keyed.part) < 0.01 && right(await seen()), turned);
+  if (!WINDOWS) await enter("clear");
 };
 
 const several = async () => {
@@ -529,12 +778,13 @@ const several = async () => {
     await shows(PROMPT);
     await enter("printf '\\033[?1049h'; read -r x; printf '\\033[?1049l'");
     await sleep(500);
-    await settings({ closeKeys: "Ctrl+W, Ctrl+Shift+W" });
+    const give = (...keys) => page.eval(`(() => { app.hotkeyManager.setHotkeys("${ID}:close", ${JSON.stringify(keys)}); return true; })()`);
+    await give({ modifiers: ["Ctrl"], key: "W" }, { modifiers: ["Ctrl", "Shift"], key: "W" });
     await press(page, "w", ["Ctrl"]);
     const vim = await state();
     await press(page, ...CLOSE);
     const ended = await state();
-    await settings({ closeKeys: "Ctrl+Shift+W" });
+    await page.eval(`(() => { app.hotkeyManager.removeHotkeys("${ID}:close"); return true; })()`);
     check("a program that has the whole screen gets a key with Ctrl alone, also one that is set to close it, and none with Shift", vim.names.length === 2 && ended.names.length === 1 && ended.inTerminal, { vim, ended });
   }
 
@@ -1109,14 +1359,12 @@ const widths = async () => {
 
 const look = async () => {
   const rows = await page.eval(`(async () => { app.setting.open(); app.setting.openTabById("${ID}"); await new Promise((r) => setTimeout(r, 500)); const box = document.querySelector(".modal.mod-settings .vertical-tab-content"); const out = [...box.querySelectorAll(".setting-item:not(.setting-item-heading)")].map((r) => [r.querySelector(".setting-item-name").textContent, r.querySelector("input, select, textarea")?.value]); app.setting.close(); return out; })()`);
-  check("the settings show what is set", rows.length === 20 && rows[1][1] === "Alt+F12" && rows.slice(1).every(([, value]) => value !== undefined), rows);
+  check("the settings show what is set, and have no keys", rows.length === 8 && rows[0][1] === "14" && !rows.some(([name]) => /key/i.test(name)) && rows.every(([, value]) => value !== undefined), rows);
   await focusTerminal();
-  await settings({ fontSize: 20, toggleKeys: "F9" });
+  await settings({ fontSize: 20 });
   const larger = await screen();
-  await press(page, "F12", ["Alt"]);
-  const still = await state();
-  await settings({ toggleKeys: "Alt+F12", fontSize: 14 });
-  check("the font and the keys follow the settings at once", larger.font === 20 && still.shown, { larger, still });
+  await settings({ fontSize: 14 });
+  check("the font follows the settings at once", larger.font === 20, larger);
   // The letters of Korean for the first of two sizes take longer than those for the second, which the page has
   const last = await page.eval(`(async () => { const plugin = app.plugins.plugins["${ID}"]; void plugin.changeSettings({ fontSize: 9 }); void plugin.changeSettings({ fontSize: 14 }); await new Promise((r) => setTimeout(r, 500)); return ${PANE}.session.terminal.options.fontSize; })()`);
   check("of two sizes, one right after the other, the last one stays", last === 14, last);
@@ -1224,7 +1472,7 @@ try {
   const on = await ready(page);
   check("the plugin runs", on.includes(ID), on);
   await shell();
-  const parts = { height, maximizing, hotkeys, several, reopening, files, names, find, links, chosen, drops, selected, widths, look, off };
+  const parts = { height, moving, maximizing, crossing, hotkeys, several, reopening, files, names, find, links, chosen, drops, selected, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
   const errors = await page.eval(`window.__errors`);
   check("no error on the page", errors.length === 0, errors);

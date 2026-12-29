@@ -1,10 +1,13 @@
 import { FileView, setIcon } from 'obsidian';
 import type { TFile, WorkspaceLeaf } from 'obsidian';
 import { FindBar } from './find-bar';
+import { Motion, isCalm } from './motion';
 import type { Session } from './session';
 
 // The part of its tab that a pane may take below what the tab shows, in percent.
 const LEAST = 10, MOST = 90;
+// And the least in pixels: a row or two are always seen.
+const LOWEST = 110;
 // By how much a key makes it higher or lower.
 const STEP = 10;
 
@@ -41,11 +44,20 @@ export class Pane {
 	private readonly strip: HTMLElement;
 	private readonly plus: HTMLElement;
 	private readonly screens: HTMLElement;
-	private readonly resized = new ResizeObserver(() => this.session?.fit());
+	private readonly resized = new ResizeObserver(() => { if (!this.way) this.session?.fit(); });
+	// How it moves, while it does: into its tab and out of it, or to another height.
+	private way: 'slide' | 'size' | null = null;
+	private readonly motion = new Motion((height) => this.draw(height), () => this.land());
+	// While it moves: the height of its tab, and of what is above its screens.
+	private whole = 0;
+	private bar = 0;
 
 	constructor(leaf: WorkspaceLeaf, height: number, host: PaneHost) {
 		this.leaf = leaf;
 		this.host = host;
+		// It comes when it is shown.
+		this.show(false);
+		this.el.setCssProps({ '--inside-tab-terminal-lowest': `${LOWEST}px` });
 		this.setHeight(height);
 		this.dragBy(this.el.createDiv({ cls: 'inside-tab-terminal-grip' }));
 		const bar = this.el.createDiv({ cls: 'inside-tab-terminal-bar' });
@@ -74,10 +86,10 @@ export class Pane {
 		return this.el.hasClass('is-maximized');
 	}
 
-	/** Gives it all of its tab, or the height that it had. */
-	maximize(maximized: boolean): void {
-		this.el.toggleClass('is-maximized', maximized);
+	/** Gives it all of its tab, or the height that it had: at once, or by and by. */
+	maximize(maximized: boolean, smooth = false): void {
 		this.covered = this.showing;
+		if (maximized !== this.maximized) this.change('size', smooth, () => this.el.toggleClass('is-maximized', maximized));
 	}
 
 	/** Lets what the tab shows be seen when that is something else than what was covered. */
@@ -107,8 +119,8 @@ export class Pane {
 		return this.tabs.map(({ session }) => session);
 	}
 
-	show(shown: boolean): void {
-		this.el.toggleClass('is-hidden', !shown);
+	show(shown: boolean, smooth = false): void {
+		if (shown !== this.shown) this.change('slide', smooth, () => this.el.toggleClass('is-hidden', !shown));
 	}
 
 	/** Puts it below the view of its tab: another view takes all else out of the tab. */
@@ -119,6 +131,7 @@ export class Pane {
 
 	/** Takes it out of the page, as its tab is closed. The window of the tab may be closed as well, so it goes into that of another page. */
 	leave(page: Document): void {
+		this.land();
 		for (const session of this.sessions) session.leave();
 		this.el.remove();
 		this.find.close();
@@ -169,6 +182,7 @@ export class Pane {
 	}
 
 	select(session: Session): void {
+		this.land();
 		this.current = this.tabs.find((tab) => tab.session === session);
 		for (const tab of this.tabs) {
 			tab.el.toggleClass('is-active', tab === this.current);
@@ -200,6 +214,7 @@ export class Pane {
 
 	close(): void {
 		this.closing.abort();
+		this.motion.stop();
 		this.resized.disconnect();
 		for (const session of this.sessions) session.close();
 		this.el.remove();
@@ -207,51 +222,121 @@ export class Pane {
 
 	/** Makes it higher (1) or lower (-1) by a step. */
 	resize(by: 1 | -1): void {
-		this.give(this.part + by * STEP);
+		const part = this.goal / this.tabHeight * 100;
+		this.change('size', true, () => this.give(part + by * STEP));
 		this.host.sized(this.height);
 	}
 
 	/** Makes an element one to drag the pane higher and lower by. What is in it, such as a tab, is not. */
 	private dragBy(el: HTMLElement): void {
-		// Where the drag began, the part of the tab that the pane had there, and what it was given before.
-		let from = 0, part = 0, before = 0;
+		// Where the drag began, the height that the pane had there, and what it was given before.
+		let from = 0, height = 0, before = 0;
 		// No text is selected or dragged along, and the focus stays where it is.
 		el.addEventListener('mousedown', (evt) => evt.preventDefault());
 		el.addEventListener('pointerdown', (evt) => {
 			if (evt.target !== el || evt.button !== 0) return;
 			el.setPointerCapture(evt.pointerId);
 			from = evt.clientY;
-			part = this.part;
+			height = this.now;
 			before = this.height;
 			this.el.addClass('is-dragged');
 		});
 		el.addEventListener('pointermove', (evt) => {
-			if (el.hasPointerCapture(evt.pointerId) && evt.clientY !== from) this.give(part + (from - evt.clientY) / this.whole * 100);
+			if (!el.hasPointerCapture(evt.pointerId) || (evt.clientY === from && !this.way)) return;
+			this.begin('size', height);
+			this.motion.stop();
+			this.give((height + from - evt.clientY) / this.whole * 100);
+			this.el.toggleClass('is-over', this.hasAll);
+			this.draw(this.goal);
 		});
 		// However it ends: let go, or taken over by the system.
 		el.addEventListener('lostpointercapture', () => {
 			this.el.removeClass('is-dragged');
+			this.land();
 			if (this.height !== before) this.host.sized(this.height);
 		});
 	}
 
 	/** The height of its tab. */
-	private get whole(): number {
-		return this.el.parentElement!.getBoundingClientRect().height;
+	private get tabHeight(): number {
+		return this.el.parentElement?.getBoundingClientRect().height ?? 0;
 	}
 
-	/** The part of its tab that it has now, in percent. */
-	private get part(): number {
-		return this.el.getBoundingClientRect().height / this.whole * 100;
+	/** The height that it has now, also on its way. */
+	private get now(): number {
+		return this.motion.now ?? this.el.getBoundingClientRect().height;
+	}
+
+	/** Whether it has all of its tab, by itself or as there is nothing else in it. */
+	private get hasAll(): boolean {
+		return this.maximized || (this.leaf.view.getViewType() === 'empty' && !this.el.hasClass('is-sized'));
+	}
+
+	/** The height that it is to have. */
+	private get goal(): number {
+		const whole = this.whole || this.tabHeight;
+		if (!this.shown) return 0;
+		return this.hasAll ? whole : Math.max(LOWEST, whole * this.height / 100);
+	}
+
+	/** Changes what height it is to have, and goes there: at once, or by and by. */
+	private change(way: 'slide' | 'size', smooth: boolean, change: () => void): void {
+		const from = this.now, had = this.hasAll;
+		if (!smooth || !this.el.isConnected || isCalm(this.el.win)) {
+			this.land();
+			change();
+			// What is in it is as before while it only slides.
+			if (way === 'size') this.session?.fit();
+			return;
+		}
+		if (this.way !== way) this.land();
+		change();
+		// Over what the tab shows, which gets another height only once by that, and not in every frame.
+		const over = way === 'slide' || had || this.hasAll;
+		if (Math.abs(this.goal - from) < 1 && !this.way) return;
+		this.begin(way, from);
+		if (over) this.el.addClass('is-over');
+		this.draw(from);
+		this.motion.go(this.el.win, from, this.goal);
+	}
+
+	/** From now on it moves, and has the height that `draw` gives it. */
+	private begin(way: 'slide' | 'size', from: number): void {
+		if (this.way) return;
+		this.way = way;
+		this.whole = this.tabHeight;
+		this.el.addClass('is-moving');
+		this.bar = this.el.clientTop + this.screens.offsetTop;
+		if (way === 'slide') this.session?.hold(Math.max(from, this.goal) - this.bar);
+		else this.session?.grow(this.whole - this.bar, from - this.bar);
+	}
+
+	private draw(height: number): void {
+		// Whole dots of the screen: between them the text would be blurred.
+		const dots = this.el.win.devicePixelRatio, drawn = Math.round(height * dots) / dots;
+		this.el.setCssProps({ '--inside-tab-terminal-height': `${drawn}px` });
+		if (this.way === 'size') this.session?.place(drawn - this.bar);
+	}
+
+	/** It is where it should be, however far it was. */
+	private land(): void {
+		if (!this.way) return;
+		this.motion.stop();
+		this.way = null;
+		this.whole = 0;
+		this.el.removeClasses(['is-moving', 'is-over']);
+		this.setHeight(this.height);
+		this.session?.settle();
 	}
 
 	/** Gives it a height that one chose. In a tab without a file it has all of the tab until then, and again above the highest one. */
 	private give(height: number): void {
 		// Out of all of the tab it only gets lower.
 		if (this.maximized && height > MOST) return;
-		this.maximize(false);
+		this.el.removeClass('is-maximized');
 		this.el.toggleClass('is-sized', height <= MOST);
-		this.setHeight(Math.max(LEAST, Math.min(MOST, height)));
+		this.height = Math.max(LEAST, Math.min(MOST, height));
+		if (!this.way) this.setHeight(this.height);
 	}
 
 	private setHeight(height: number): void {

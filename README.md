@@ -5,8 +5,9 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 - **Alt+F12** opens a terminal in the tab you work in, and goes to it. Alt+F12 in the terminal hides it, and what runs in it goes on. On most Macs F12 needs the Fn key as well.
 - **A tab can have several terminals,** in tabs of their own, in a row above them.
 - **An empty tab** becomes a terminal and nothing else, until you open a file in it or drag the terminal lower.
-- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. So do two commands, and Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal. The next terminal opens as high, also after a restart; each computer keeps its own height.
+- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. The line stays under the mouse, and the text of the terminal stands still meanwhile. Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal do it with the keyboard. The next terminal opens as high, also after a restart; each computer keeps its own height.
 - **Ctrl+Shift+'** gives the terminal all of the tab, over the note, and once more the height that it had.
+- **Cmd+Esc** on a Mac, **Win+Esc** or Super+Esc elsewhere, goes from the terminal to the note above it, and from there back. The terminal stays open.
 - **Close a tab, and its terminals wait for it** for 30 minutes, out of sight, and what runs in them goes on. Open the tab again with the key of Obsidian for it, Cmd+Shift+T on a Mac and Ctrl+Shift+T elsewhere, and they are as they were. See [Closed tabs](#closed-tabs).
 - **Shift+F10** (on a Mac also Ctrl+R) saves the file of the tab and runs it, with the command that the settings have for its extension.
 - **Shift+F9** runs the text that is selected in the note, or the line that the cursor is in. You stay in the note. When a program has the whole screen, such as an editor or a chat with an AI, the text goes into it without Enter, for you to look at first.
@@ -29,15 +30,18 @@ A letter of Korean has the room of two letters of English, and few fonts for a t
 | Find | Ctrl+Shift+F |
 | Higher, lower | Ctrl+Shift+Up, Ctrl+Shift+Down |
 | All of the tab, and back | Ctrl+Shift+' |
+| Go to the note, and from there back | Cmd+Esc on a Mac, Win+Esc or Super+Esc elsewhere |
 | Hide it | Alt+F12 |
 
-A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, or run a line of the note. The next terminal opens as high as the last one was before.
+A terminal that has all of the tab gets its height back when there is something to see above it: when you open a file in the tab, click a place that a program printed, run a line of the note, or go to the note with the key for it. The next terminal opens as high as the last one was before.
 
 The keys are the same on every system: Ctrl+Shift for the terminals of a tab, so that Ctrl alone is left to the shell and to Obsidian. Ctrl+W deletes a word in the shell, and Ctrl+Tab, on Windows and Linux also Ctrl+PageDown and Ctrl+PageUp, goes to another tab of Obsidian, however many terminals there are. On a Mac all keys with Cmd are Obsidian's as well: Cmd+W closes the tab, with its terminals. On Windows and Linux, Ctrl+Shift+W in a note is a key of Obsidian, too, and closes its window: after the last terminal of a tab, do not press it once more. All other keys go to the shell. On Windows and Linux, Ctrl+C copies when something is selected and stops the program otherwise, and Ctrl+V pastes.
 
-Every key can be changed in the settings of the plugin. Or give its commands keys of your own under **Settings → Hotkeys**, as with any command: the same key then works in the note and in the terminal, at once, so that one key shows the terminal and hides it. Keys that you give there to other commands stay with the shell. The settings of the plugin say which of its commands have keys there.
+All of these are commands of Obsidian, with their keys under **Settings → Hotkeys** and nowhere else. Give one another key there, or none, and that is what works in the terminal, at once: a key that you take away goes to the shell. The key of `'` is listed there as `'`, with Shift, though with Shift it types `"`. Keys that you give there to commands of others stay with the shell. On a Mac, macOS has Ctrl+Shift+Up and Ctrl+Shift+Down for itself, for Mission Control and the windows of an app, unless that is turned off in its settings: when they do not reach Obsidian, give those two commands others. Who changed keys in the settings of the plugin, where they were until 0.8, finds them under Hotkeys.
 
-In the settings you can also change the font, the shell of each system (on a Mac, your login shell unless you name another), the folder it starts in, and the commands that run a file.
+In the note, the keys that the plugin comes with take none from Obsidian or from another plugin. Those of the table work in a terminal only, but for the last two; in the note they do what they did before. The one that goes from the note back to the terminal does so only where one is seen. Shift+F10, Shift+F9 and Ctrl+R are the other way round: they work in the note, and in a terminal they go to the shell. A key that you choose yourself works in both.
+
+In the settings of the plugin you can change the font, the shell of each system (on a Mac, your login shell unless you name another), the folder it starts in, and the commands that run a file.
 
 ## Closed tabs
 
@@ -66,7 +70,7 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.8.3 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, and heavy load.
+0.9.0 was checked inside the desktop app of Obsidian: in 1.16.2 on a Mac, on Linux (Debian 12) with bash and on Windows 11 with PowerShell, and in 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load.
 
 What is not as it could be:
 
@@ -92,6 +96,7 @@ The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault 
 
 - `terminal.mjs`: what the plugin does.
 - `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, no gaps between the letters that have two cells or around emoji, and nothing cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
+- `smooth.mjs`: how smoothly a terminal gets higher and lower, with the mouse, with keys, to all of the tab and out of sight: whether the line is under the mouse in every frame, how long the frames take, and how often the shell hears of its size. A number after the port makes the computer so many times slower.
 - `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, output that would stop Obsidian or end a terminal, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.

@@ -34,6 +34,11 @@ export interface SessionHost {
 // A link is looked for in so many rows before and after the one that the mouse is on.
 const LINK_ROWS = 12;
 
+// How often a program that has the whole screen is told of the height that a pane has on its way, in milliseconds.
+const PAUSE = 100;
+// In so many pixels of its way a pane brings the text to where it is while it moves.
+const EASE = 48;
+
 // How long a shell that starts may take until it asks for a line, and how long
 // it says nothing more when it does, in milliseconds.
 const START = 5000, QUIET = 400;
@@ -58,6 +63,15 @@ export class Session {
 	private code = 0;
 	// The font and the rows that the letters stand right for.
 	private lifted = '';
+	// How far the text is below the top of its room, or above.
+	private offset = 0;
+	// Whether it had more lines than fit when it was put there.
+	private rested = false;
+	// When it got its size.
+	private fitted = 0;
+	// While the pane gets another height, and the screen has all rows that this could show: where that began and how far the text
+	// was from its place then, how much of the height is seen, how many rows have something and whether that is more than fits, and the line at the bottom when one had scrolled up.
+	private grown: { from: number; off: number; seen: number; used: number; full: boolean; bottom: number | null } | null = null;
 
 	constructor(host: SessionHost, folder: string) {
 		this.host = host;
@@ -67,6 +81,16 @@ export class Session {
 			evt.preventDefault();
 			evt.stopPropagation();
 			this.paste(evt.clipboardData?.getData('text/plain') ?? '');
+		}, { capture: true });
+		// A letter that is still put together, as in Korean, when one goes elsewhere: xterm.js empties the field that it is in,
+		// and reads it only after that.
+		let begun: number | null = null;
+		const field = (evt: Event) => (evt.target as HTMLTextAreaElement).value ?? '';
+		this.el.addEventListener('compositionstart', (evt) => { begun = field(evt).length; }, { capture: true });
+		this.el.addEventListener('compositionend', () => window.setTimeout(() => { begun = null; }), { capture: true });
+		this.el.addEventListener('blur', (evt) => {
+			if (begun !== null) this.terminal?.input(field(evt).slice(begun));
+			begun = null;
 		}, { capture: true });
 		const over = (evt: DragEvent) => {
 			if (!host.takes(evt)) return;
@@ -132,7 +156,7 @@ export class Session {
 		terminal.attachCustomKeyEventHandler((evt) => this.takesKey(evt));
 		terminal.onData((text) => this.typed(text));
 		terminal.onBinary((text) => this.shell?.type(Uint8Array.from(text, (char) => char.charCodeAt(0))));
-		terminal.onResize(({ cols, rows }) => this.shell?.resize(cols, rows));
+		terminal.onResize(({ cols, rows }) => { if (!this.grown) this.shell?.resize(cols, rows); });
 		const screen = this.el.querySelector<HTMLElement>('.xterm-screen')!;
 		keepApart(this.el.querySelector<HTMLElement>('.xterm-rows')!, () => {
 			const { fontFamily, fontSize } = terminal.options;
@@ -143,6 +167,12 @@ export class Session {
 		let before = dots();
 		terminal.onRender(() => {
 			this.lift();
+			if (this.grown) {
+				this.count();
+				this.place(this.grown.seen);
+			} else if (this.full() !== this.rested) {
+				this.rest();
+			}
 			const now = dots();
 			if (now === before) return;
 			before = now;
@@ -190,11 +220,80 @@ export class Session {
 	/** Makes as many columns and rows as there is room for. */
 	fit(): void {
 		// Hidden, it has no size, and the shell keeps the one it had.
-		if (this.el.clientWidth === 0 || this.el.clientHeight === 0) return;
+		if (!this.terminal || this.el.clientWidth === 0 || this.el.clientHeight === 0) return;
+		this.fitted = Date.now();
+		const { terminal } = this, { cols } = terminal, selected = terminal.getSelectionPosition();
 		this.forget();
 		this.fitter?.fit();
 		// The height of a row is known to a pixel in all of them: out of few rows, one too many can come.
 		this.fitter?.fit();
+		// xterm.js drops what is selected with every other number of rows, though it stays where it is in the text.
+		if (selected && !terminal.hasSelection() && terminal.cols === cols) {
+			const { start, end } = selected;
+			terminal.select(start.x, start.y, (end.y - start.y) * cols + end.x - start.x);
+		}
+		// Else the scroll bar, and the place that one had scrolled to, follow in the next frame only.
+		this.draw();
+		if (!this.grown) this.rest();
+	}
+
+	/** Puts the text where it is while the height stays: at the top, and at the bottom as soon as there are more lines than fit, so that it is there already when the height changes. */
+	private rest(): void {
+		const height = this.el.clientHeight;
+		if (height === 0) return;
+		this.rested = this.full();
+		this.shift(this.rested ? Math.max(0, this.room(height, this.terminal!.rows)) : 0);
+	}
+
+	/** Has the height that its pane will have or had while that comes or goes, whatever is seen of it. */
+	hold(height: number): void {
+		this.el.setCssStyles({ height: `${height}px` });
+		this.fit();
+	}
+
+	/**
+	 * The pane begins to get another height, up to this one, from one that shows so much of it. All rows that this can show are made now, and then `place` only moves
+	 * them: the text stands still or goes with the pane, and the shell hears of its size when that is settled. A program that has the
+	 * whole screen draws for its size, so it is told on the way.
+	 */
+	grow(height: number, seen: number): void {
+		if (!this.terminal || this.fullScreen()) return;
+		const { rows, buffer: { active } } = this.terminal, { viewportY } = active, { offset } = this;
+		const bottom = viewportY < active.baseY ? viewportY + rows - 1 : null;
+		this.grown = { from: seen, off: 0, seen, used: 0, full: false, bottom };
+		this.hold(height);
+		this.count();
+		this.place(seen);
+		// Nothing of it leaps: the line that was at the top is still there.
+		this.grown.off = offset + (active.viewportY - viewportY) * this.cell - this.offset;
+		this.place(seen);
+	}
+
+	/** So much of the height is seen by now. */
+	place(seen: number): void {
+		const { grown } = this;
+		if (!grown) {
+			if (Date.now() - this.fitted > PAUSE) this.fit();
+			return;
+		}
+		grown.seen = seen;
+		// Up to the last row that has something, the text goes with the top, and then the top goes over it.
+		const room = this.room(seen, grown.used);
+		this.shift((grown.full ? room : Math.min(0, room)) + grown.off * Math.max(0, 1 - Math.abs(seen - grown.from) / EASE));
+	}
+
+	/** The pane has its height, or is gone. */
+	settle(): void {
+		const bottom = this.grown?.bottom ?? null;
+		this.grown = null;
+		this.el.setCssStyles({ height: '' });
+		this.fit();
+		if (!this.terminal) return;
+		const { rows, cols } = this.terminal;
+		// Twice: xterm.js goes from where it was before it got another size.
+		if (bottom !== null) for (let i = 0; i < 2; i++) this.terminal.scrollToLine(Math.max(0, bottom + 1 - rows));
+		this.draw();
+		this.shell?.resize(cols, rows);
 	}
 
 	focus(): void {
@@ -206,9 +305,8 @@ export class Session {
 		if (!this.terminal) return;
 		this.terminal.open(this.el);
 		// It draws no more while it waits for the window before, and one that was closed
-		// never tells. The API of xterm.js has nothing to end the wait.
-		const { _core: core } = this.terminal as { _core?: { _renderService?: { _renderDebouncer?: { _innerRefresh?(): void } } } };
-		core?._renderService?._renderDebouncer?._innerRefresh?.();
+		// never tells.
+		this.draw();
 	}
 
 	/** It goes out of the page. What is taken out does not always tell that it lost the focus. */
@@ -267,6 +365,49 @@ export class Session {
 		this.terminal?.dispose();
 		this.terminal = null;
 		this.el.remove();
+	}
+
+	/** The height of a row, in pixels. */
+	private get cell(): number {
+		return parseFloat(this.el.querySelector<HTMLElement>('.xterm-screen')!.style.height) / this.terminal!.rows;
+	}
+
+	/** How much of a height is left below so many rows. */
+	private room(height: number, rows: number): number {
+		const { paddingTop, paddingBottom } = getComputedStyle(this.terminal!.element!);
+		return height - parseFloat(paddingTop) - parseFloat(paddingBottom) - rows * this.cell;
+	}
+
+	/** Moves the text by whole dots of the screen. */
+	private shift(by: number): void {
+		const dots = this.el.win.devicePixelRatio;
+		this.offset = Math.round(by * dots) / dots;
+		this.terminal!.element!.setCssProps({ '--inside-tab-terminal-offset': `${this.offset}px` });
+	}
+
+	/** Up to which of its rows there is something, or up to the one that was at the bottom when one had scrolled up. */
+	private used(): number {
+		const { rows, buffer: { active } } = this.terminal!, bottom = this.grown?.bottom ?? null;
+		if (bottom !== null) return Math.max(1, Math.min(rows, bottom + 1 - active.viewportY));
+		if (active.viewportY < active.baseY) return rows;
+		let last = rows - 1;
+		while (last > active.cursorY && !active.getLine(active.viewportY + last)?.translateToString(true).trim()) last--;
+		return last + 1;
+	}
+
+	private count(): void {
+		Object.assign(this.grown!, { used: this.used(), full: this.full() });
+	}
+
+	/** Whether it has more lines than fit. Then the last one keeps its place at the bottom, and what is left of a row is at the top. */
+	private full(): boolean {
+		return !this.fullScreen() && this.terminal!.buffer.active.viewportY > 0 && this.used() === this.terminal!.rows;
+	}
+
+	/** Has xterm.js draw now, and not in the next frame. Its API has nothing for it. */
+	private draw(): void {
+		const { _core: core } = this.terminal as { _core?: { _renderService?: { _renderDebouncer?: { _innerRefresh?(): void } } } };
+		core?._renderService?._renderDebouncer?._innerRefresh?.();
 	}
 
 	/**
