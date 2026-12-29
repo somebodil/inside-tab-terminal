@@ -55,7 +55,8 @@ const WATCH = `(() => {
   };
   const frame = (at) => {
     if (!watch.on) { removeEventListener("pointermove", move, true); removeEventListener("pointerdown", press, true); removeEventListener("pointerup", press, true); removeEventListener("lostpointercapture", lost, true); resized.dispose(); return; }
-    last = { at, y: watch.y };
+    // Where the line is and where the mouse was last, both now: until the frame is painted, the mouse may have gone on
+    last = { at, y: watch.y, line: pane.el.getBoundingClientRect().top };
     frames.push(last);
     channel.port2.postMessage(0);
     requestAnimationFrame(frame);
@@ -132,7 +133,7 @@ const dragged = async (name, full) => {
   let seen;
   for (let i = 0; i < 3 && (!seen || seen.stray); i++) seen = await watched(() => drag(2));
   // The top follows the mouse to a pixel, but for what the pane may not go beyond
-  const off = seen.frames.filter((f) => f.y !== null && f.top !== undefined).map((f) => Math.abs(f.top - f.y)).sort((a, b) => a - b);
+  const off = seen.frames.filter((f) => f.y !== null).map((f) => Math.abs(f.line - f.y)).sort((a, b) => a - b);
   const all = { ...told(seen), stray: seen.stray, lag: [round(at(off, 0.5)), round(at(off, 0.95)), round(off.at(-1) ?? 0)] };
   note(name, all);
   if (slower === "1") check(`${name}: the line is under the mouse`, all.lag[1] <= 1, all);
