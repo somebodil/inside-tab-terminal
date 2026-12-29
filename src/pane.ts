@@ -46,6 +46,9 @@ export class Pane {
 	private readonly plus: HTMLElement;
 	private readonly screens: HTMLElement;
 	private readonly resized = new ResizeObserver(() => { if (!this.way) this.session?.fit(); });
+	// The row with the path above what its tab shows, and what tells when that or the tab gets another size.
+	private header: HTMLElement | null = null;
+	private readonly around = new ResizeObserver(() => { this.el.win.requestAnimationFrame(() => this.keepHeader()); });
 	// How it moves, while it does: into its tab and out of it, or to another height.
 	private way: 'slide' | 'size' | null = null;
 	private readonly motion = new Motion((height) => this.draw(height), () => this.land());
@@ -124,13 +127,47 @@ export class Pane {
 
 	/** Puts it below the view of its tab: another view takes all else out of the tab. */
 	attach(): void {
-		const parent = this.leaf.view.containerEl.parentElement;
-		if (parent && this.el.parentElement !== parent) parent.append(this.el);
+		const { containerEl } = this.leaf.view, parent = containerEl.parentElement;
+		if (!parent) return;
+		if (this.el.parentElement !== parent) parent.append(this.el);
+		const header = containerEl.querySelector<HTMLElement>(':scope > .view-header');
+		if (header === this.header) return;
+		this.leaveHeader();
+		this.header = header;
+		if (!header) return;
+		this.keepHeader();
+		this.around.observe(parent);
+		this.around.observe(header);
+	}
+
+	/**
+	 * Has the header stay as high as it is without a terminal. In Obsidian it gives way to what is below it, and the more
+	 * the less room there is: with every height of the terminal, the note would move by a part of a pixel or more.
+	 */
+	keepHeader(): void {
+		const { header } = this, view = header?.parentElement, tab = view?.parentElement;
+		if (!header || !view || !tab) return;
+		// It is measured in a copy that has the tab for itself. If the terminal made room for that, a note at its end would lose its place.
+		const alone = view.cloneNode(false) as HTMLElement, copy = header.cloneNode(true) as HTMLElement;
+		alone.addClass('inside-tab-terminal-alone');
+		alone.append(...[...view.children].map((el) => el === header ? copy : el.cloneNode(false)));
+		tab.append(alone);
+		const { height } = copy.getBoundingClientRect();
+		alone.remove();
+		// In a tab that is not seen, or where Obsidian is set to show none, it has no height.
+		if (height > 0) header.setCssProps({ '--inside-tab-terminal-header': `${height}px` });
+	}
+
+	private leaveHeader(): void {
+		this.around.disconnect();
+		this.header?.style.removeProperty('--inside-tab-terminal-header');
+		this.header = null;
 	}
 
 	/** Takes it out of the page, as its tab is closed. The window of the tab may be closed as well, so it goes into that of another page. */
 	leave(page: Document): void {
 		this.land();
+		this.leaveHeader();
 		for (const session of this.sessions) session.leave();
 		this.el.remove();
 		this.find.close();
@@ -213,6 +250,7 @@ export class Pane {
 
 	close(): void {
 		this.closing.abort();
+		this.leaveHeader();
 		this.motion.stop();
 		this.resized.disconnect();
 		for (const session of this.sessions) session.close();

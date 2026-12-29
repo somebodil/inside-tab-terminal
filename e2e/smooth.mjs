@@ -47,7 +47,7 @@ const WATCH = `(() => {
   channel.port1.onmessage = () => {
     last.took = performance.now() - last.at;
     const { top, height } = pane.el.getBoundingClientRect(), row = terminal.element.querySelectorAll(".xterm-rows > div")[terminal.buffer.active.cursorY + terminal.buffer.active.baseY - terminal.buffer.active.viewportY];
-    Object.assign(last, { top, tall: height, text: row?.getBoundingClientRect().top, blank: !terminal.element.querySelector(".xterm-rows").textContent.trim() });
+    Object.assign(last, { top, tall: height, note: pane.leaf.view.contentEl.getBoundingClientRect().top, text: row?.getBoundingClientRect().top, blank: !terminal.element.querySelector(".xterm-rows").textContent.trim() });
   };
   const frame = (at) => {
     if (!watch.on) { removeEventListener("pointermove", move, true); removeEventListener("pointerdown", press, true); removeEventListener("pointerup", press, true); removeEventListener("lostpointercapture", lost, true); delete shell.sendSize; return; }
@@ -81,6 +81,7 @@ const told = ({ frames, told: sizes, layout, style, script, task }) => {
   const moves = frames.slice(1).map((f, i) => Math.abs(f.tall - frames[i].tall)).filter((by) => by > 0.01).sort((a, b) => a - b);
   // Text either stays where it is or goes with the top: what it does beside that is seen as a jump
   const jumps = frames.slice(1).map((f, i) => Math.min(Math.abs(f.text - frames[i].text), Math.abs(f.text - f.top - frames[i].text + frames[i].top))).filter((by) => !Number.isNaN(by)).sort((a, b) => a - b);
+  const tops = frames.map((f) => f.note).filter((top) => top !== undefined);
   return {
     blank: frames.filter((f) => f.blank).length,
     jolts: jumps.filter((by) => by > 1).length, jolt: round(jumps.at(-1) ?? 0),
@@ -88,6 +89,8 @@ const told = ({ frames, told: sizes, layout, style, script, task }) => {
     missed: gaps.reduce((sum, gap) => sum + Math.max(0, Math.round(gap / beat) - 1), 0),
     took: [round(at(took, 0.5)), round(at(took, 0.95)), round(took.at(-1))],
     each: { task: round(task), script: round(script), layout: round(layout), style: round(style) },
+    // Where the note begins: from the highest to the lowest
+    note: Math.max(...tops) - Math.min(...tops),
     moved: moves.length, jump: round(moves.at(-1) ?? 0), sizes,
   };
 };
@@ -122,7 +125,8 @@ const hold = async (key, times) => {
 const results = {};
 const note = (name, seen) => {
   results[name] = seen;
-  const { mid, most, longest, missed, frames, took, each, moved, jump, sizes, lag, jolts, jolt, blank } = seen;
+  const { mid, most, longest, missed, frames, took, each, moved, jump, sizes, lag, jolts, jolt, blank, note: by } = seen;
+  check(`${name}: the note stands still`, by === 0, seen);
   log(name.padEnd(44), `frames ${frames} (${mid}/${most}/${longest} ms, missed ${missed})`, `took ${took.join("/")}`, `task ${each.task} = script ${each.script} + layout ${each.layout} + style ${each.style}`, `moved ${moved}, by ${jump} at most, sizes ${sizes}, text jumped ${jolts} times by ${jolt}, gone in ${blank}`, lag === undefined ? "" : `off the mouse ${lag.join("/")}`);
 };
 const dragged = async (name, full) => {

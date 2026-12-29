@@ -10,6 +10,11 @@
 	inherits: false;
 }
 
+@property --inside-tab-terminal-header {
+	syntax: "*";
+	inherits: false;
+}
+
 /* The terminals below what their tab shows (pane.ts). */
 .inside-tab-terminal {
 	position: relative;
@@ -58,6 +63,18 @@
 
 .workspace-leaf-content:has(~ .inside-tab-terminal:is(.is-maximized, .is-over)) {
 	isolation: isolate;
+}
+
+/* As high as without a terminal, whatever height that has. */
+.workspace-leaf-content:has(~ .inside-tab-terminal:not(.is-hidden)) > .view-header {
+	flex: 0 0 var(--inside-tab-terminal-header);
+}
+
+/* What a tab shows, without a terminal, for as long as that is measured. */
+.inside-tab-terminal-alone {
+	position: absolute;
+	inset: 0;
+	visibility: hidden;
 }
 
 /* Over the line between the two, wide enough for a mouse. A finger drags it, and

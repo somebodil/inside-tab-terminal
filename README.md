@@ -5,7 +5,7 @@ A terminal inside the tab of a note, in [Obsidian](https://obsidian.md): the not
 - **Alt+F12** opens a terminal in the tab you work in, and goes to it. Alt+F12 in the terminal hides it, and what runs in it goes on. On most Macs F12 needs the Fn key as well.
 - **A tab can have several terminals,** in tabs of their own, in a row above them.
 - **An empty tab** becomes a terminal and nothing else, until you open a file in it or drag the terminal lower.
-- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. The line stays under the mouse, and the text of the terminal stands still or goes with it, without a jump. Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal do it with the keyboard. The next terminal opens as high, also after a restart; each computer keeps its own height.
+- **Drag the line** between the note and the terminal for another height, by the small handle in its middle or anywhere along it, with a mouse, a pen or a finger. The empty room beside the tabs of the terminals does the same. The line stays under the mouse, the note above stands still, and the text of the terminal stands still or goes with it, without a jump. Ctrl+Shift+Up and Ctrl+Shift+Down in a terminal do it with the keyboard. The next terminal opens as high, also after a restart; each computer keeps its own height.
 - **Ctrl+Shift+'** gives the terminal all of the tab, over the note, and once more the height that it had.
 - **Cmd+Esc** on a Mac, **Win+Esc** or Super+Esc elsewhere, goes from the terminal to the note above it, and from there back. The terminal stays open.
 - **Close a tab, and its terminals wait for it** for 30 minutes, out of sight, and what runs in them goes on. Open the tab again with the key of Obsidian for it, Cmd+Shift+T on a Mac and Ctrl+Shift+T elsewhere, and they are as they were. See [Closed tabs](#closed-tabs).
@@ -68,7 +68,7 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.9.1 was checked inside the desktop app of Obsidian 1.16.2 on a Mac and on Linux with bash. The version before it, 0.9.0, was also checked on Windows 11 with PowerShell, and in Obsidian 1.13.4, the oldest version it supports, on Linux; nothing that starts a shell or reads a key has changed since. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load.
+0.10.0 was checked inside the desktop app of Obsidian 1.16.2 on a Mac, on Windows 11 with PowerShell and on Linux with bash, and in Obsidian 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load. In 1.13.4 they were what it does and how smoothly its height changes.
 
 What is not as it could be:
 

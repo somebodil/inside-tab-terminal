@@ -13,6 +13,7 @@ const CLEAR = WINDOWS ? "cls" : "clear";
 
 write("a.md", "one two\nthree four\nfive six\n");
 write("b.md", "another note\n");
+write("tall.md", Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n"));
 write("sub/run.md", "console.log('ran', 1);\n");
 
 const CODES = { F9: 120, F10: 121, Escape: 27, F12: 123, Enter: 13, Tab: 9, ArrowUp: 38, ArrowDown: 40, F8: 119, PageUp: 33, PageDown: 34, '"': 222, Ä: 222 };
@@ -603,12 +604,75 @@ const hotkeys = async () => {
   await shows(PROMPT);
 };
 
+// The row above the note, which Obsidian makes lower where there is less room: it is as without a terminal
+const header = async () => {
+  await open("tall.md");
+  if (!(await state()).shown) { await press(page, "F12", ["Alt"]); await shows(PROMPT); }
+  // Where the note begins with a terminal of each height, and with none
+  const tops = () => page.eval(`(async () => {
+    const pane = ${PANE}, { view } = pane.leaf, given = pane.height, top = () => view.contentEl.getBoundingClientRect().top, seen = [];
+    const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await drawn(); await drawn();
+    for (const height of [15, 34.7, 60, 90]) { pane.setHeight(height); await drawn(); seen.push(top()); }
+    pane.setHeight(given); pane.show(false); await drawn();
+    const without = top();
+    pane.show(true); await drawn();
+    return { seen, without, row: view.headerEl.getBoundingClientRect().height };
+  })()`);
+  const same = ({ seen, without }) => seen.every((top) => top === without);
+  const first = await tops();
+  check("the note begins where it does without a terminal, whatever height that has", same(first) && first.row > 30, first);
+  await page.eval(`(async () => { const style = document.head.createEl("style", { attr: { id: "higher-row" } }); style.textContent = "body { --header-height: 64px; }"; app.workspace.trigger("css-change"); return true; })()`);
+  const themed = await tops();
+  await page.eval(`(() => { document.getElementById("higher-row").remove(); app.workspace.trigger("css-change"); return true; })()`);
+  const back = await tops();
+  check("also with a theme that has another row there, and without it again", same(themed) && themed.row > first.row + 15 && same(back) && back.without === first.without, { themed, back });
+  const size = await page.eval("({ width: innerWidth, height: innerHeight })");
+  await page.eval(`(() => { document.body.style.setProperty("--font-text-size", "26px"); return true; })()`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: Math.round(size.height * 0.6), deviceScaleFactor: 0, mobile: false });
+  await sleep(300);
+  const low = await tops();
+  await page.eval(`(() => { document.body.style.removeProperty("--font-text-size"); return true; })()`);
+  // At its end a note loses its place when it is given more room for a moment
+  const ends = () => page.eval(`(() => { const el = ${PANE}.leaf.view.containerEl.querySelector(".cm-scroller"); return { top: el.scrollTop, most: el.scrollHeight - el.clientHeight }; })()`);
+  await page.eval(`(async () => { const el = ${PANE}.leaf.view.containerEl.querySelector(".cm-scroller"); for (let i = 0; i < 10; i++) { el.scrollTop = 1e9; await new Promise((r) => setTimeout(r, 50)); } return true; })()`);
+  const end = await ends();
+  await page.eval(`(async () => { app.workspace.trigger("css-change"); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  const still = await ends();
+  await page.send("Emulation.clearDeviceMetricsOverride");
+  await sleep(300);
+  check("in a lower window and with larger letters, and a note at its end stays there", same(low) && low.without < first.without && end.top > 100 && still.top === end.top, { low, end, still });
+  // Set to show none, and a terminal that opens meanwhile
+  const shown = (on) => page.eval(`(async () => { app.vault.setConfig("showViewHeader", ${on}); document.body.classList.toggle("show-view-header", ${on}); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
+  await shown(false);
+  await open("b.md", true);
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+  const none = await tops();
+  await shown(true);
+  const again = await tops();
+  check("where Obsidian is set to show no such row there is none, and it comes back as it was", same(none) && none.row === 0 && same(again) && again.without === first.without, { none, again });
+  // Another kind of view, a tab that is closed and opened again, and no terminal any more
+  await page.eval(`(async () => { await app.workspace.getMostRecentLeaf().setViewState({ type: "graph", active: true }); await new Promise((r) => setTimeout(r, 500)); return true; })()`);
+  const graph = await tops();
+  await open("a.md");
+  const other = await tops();
+  await page.eval(`(async () => { app.commands.executeCommandById("workspace:close"); await new Promise((r) => setTimeout(r, 500)); app.commands.executeCommandById("workspace:undo-close-pane"); await new Promise((r) => setTimeout(r, 800)); return true; })()`);
+  const reopened = await tops();
+  check("in another kind of view, and in a tab that was opened again", [graph, other, reopened].every((one) => same(one) && one.without === first.without), { graph, other, reopened });
+  await focusTerminal();
+  await press(page, ...CLOSE);
+  const left = await page.eval(`(() => { const { view } = app.workspace.getMostRecentLeaf(); return { top: view.contentEl.getBoundingClientRect().top, style: view.headerEl.getAttribute("style") ?? "", copies: document.querySelectorAll(".inside-tab-terminal-alone").length, flex: getComputedStyle(view.headerEl).flex }; })()`);
+  check("and nothing of it is left when the terminal is closed", left.top === first.without && left.style === "" && left.copies === 0 && left.flex === "0 1 auto", { left, first });
+  await alone();
+  await press(page, "F12", ["Alt"]);
+  await shows(PROMPT);
+};
+
 // The key that goes from the terminal to the note and back
 const crossing = async () => {
   const CROSS = ["Escape", ["Meta"]];
   const note = () => page.eval(`(() => { const { view } = app.workspace.getMostRecentLeaf(), { editor } = view; return { cursor: editor?.getCursor(), top: Math.round(view.containerEl.querySelector(".cm-scroller")?.scrollTop ?? -1) }; })()`);
-  write("tall.md", Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n"));
-  await sleep(500);
   await open("tall.md");
   await page.eval(`(async () => { const { editor } = app.workspace.getMostRecentLeaf().view; editor.setCursor(150, 3); editor.scrollIntoView({ from: { line: 150, ch: 0 }, to: { line: 150, ch: 0 } }, true); await new Promise((r) => setTimeout(r, 300)); return true; })()`);
   await focusTerminal();
@@ -1455,6 +1519,6 @@ const off = async () => {
 await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) }, async (opened) => {
   page = opened;
   await shell();
-  const parts = { height, moving, maximizing, crossing, hotkeys, several, reopening, files, names, find, links, drops, selected, widths, look, off };
+  const parts = { height, moving, maximizing, header, crossing, hotkeys, several, reopening, files, names, find, links, drops, selected, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
 });

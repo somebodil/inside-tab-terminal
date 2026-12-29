@@ -84,6 +84,7 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		this.registerEvent(workspace.on('quit', () => this.closeAll()));
 		this.registerEvent(workspace.on('css-change', () => {
 			for (const session of this.sessions()) session.useTheme();
+			for (const pane of this.panes.values()) pane.keepHeader();
 		}));
 		// A font that a plugin or a theme brings comes after its name.
 		const { fonts } = activeDocument, loaded = () => this.refresh();
