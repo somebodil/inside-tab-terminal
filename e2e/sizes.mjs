@@ -43,10 +43,24 @@ process.stdin.on("data", () => { process.stdout.write("\\x1b[?25h\\x1b[?1049l");
 
 let page, shots = 0;
 const run = async (line) => { await page.eval(`(() => { ${PANE}.session.typed(${JSON.stringify(`${line}\r`)}); return true; })()`); await sleep(700); };
+// While the test itself writes on the screen: what the shell says is dropped. In a new size it writes its line once more, and the console of Windows all rows
+const alone = async (look) => {
+  await page.eval(`(() => { const { stdout } = ${PANE}.session.shell.process; window.__heard = stdout.listeners("data"); stdout.removeAllListeners("data"); stdout.resume(); return true; })()`);
+  try { return await look(); } finally {
+    // What it says of the last size
+    await sleep(WINDOWS ? 1000 : 200);
+    await page.eval(`(() => { for (const one of window.__heard) ${PANE}.session.shell.process.stdout.on("data", one); return true; })()`);
+  }
+};
 // The screen with letters of all kinds, below them a prompt, and no cursor
 const mixed = async (prompt = "$ ") => {
+  // Another cursor for the moment tells the screen that is drawn now from the one before it
+  await page.eval(`(() => { ${PANE}.session.terminal.write("\\x1b[?25h"); return true; })()`);
   await run(WINDOWS ? `function prompt { '${prompt}' }; clear; node mixed.mjs` : `PS1='${prompt}'; clear; node mixed.mjs`);
-  if (WINDOWS) await sleep(500);
+  // Node.js may take a while to start
+  const there = () => page.eval(`(() => { const { terminal } = ${PANE}.session, { active } = terminal.buffer, lines = Array.from({ length: terminal.rows }, (_, y) => active.getLine(active.viewportY + y)?.translateToString(true) ?? ""); return terminal._core.coreService.isCursorHidden && lines.filter((line) => line.trim()).at(-1)?.trim().endsWith(${JSON.stringify(prompt.trim())}); })()`);
+  for (let i = 0; i < 100 && !await there(); i++) await sleep(100);
+  await sleep(WINDOWS ? 500 : 0);
 };
 const shot = (name) => page.screenshot(join(work, `${String(++shots).padStart(2, "0")}-${name}.png`));
 
@@ -61,6 +75,7 @@ const WRONG = `(() => {
   if (rows * height > room.y + 0.5 && rows > 1) wrong.push("higher than its room: " + rows * height + " in " + room.y);
   if ((rows + 1) * height < room.y - 0.5) wrong.push("room for more rows: " + rows * height + " in " + room.y);
   if (box.right > outer.right + 0.5) wrong.push("it goes over the edge");
+  if (active.viewportY !== active.baseY) wrong.push("scrolled up to " + active.viewportY + ", of " + active.baseY + ", by nobody");
   const elements = element.querySelectorAll(".xterm-rows > div");
   if (elements.length !== rows) wrong.push(elements.length + " rows are drawn, of " + rows);
   for (let y = 0; y < Math.min(rows, elements.length); y++) {
@@ -228,22 +243,17 @@ const dragTo = async (parts, pause) => {
 };
 const settings = (changed) => page.eval(`(async () => { await app.plugins.plugins["${ID}"].changeSettings(${JSON.stringify(changed)}); return true; })()`);
 // In which sizes a letter is cut off, by where it stands
-const cutNow = async () => {
+const cutNow = () => alone(async () => {
   const cut = {};
   for (let fontSize = 10; fontSize <= 22; fontSize++) {
     await settings({ fontSize });
-    await sleep(WINDOWS ? 600 : 150);
-    let now;
-    // The console of Windows may draw its own rows over those of the test
-    for (let left = WINDOWS ? 5 : 0; ; left--) {
-      try { now = await strokes(); } catch (error) { if (!left) throw error; }
-      if (now) break;
-    }
+    await sleep(150);
+    const now = await strokes();
     if (Object.keys(now).length > 0) cut[`${fontSize} pixels`] = now;
   }
   await settings({ fontSize: 14 });
   return cut;
-};
+});
 const metrics = (width, tall, ratio) => page.send("Emulation.setDeviceMetricsOverride", { width, height: tall, deviceScaleFactor: ratio, mobile: false });
 
 await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), scale }, async (opened) => {
@@ -365,7 +375,9 @@ await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), sca
   // The console of Windows draws the rows once more a while after a change, and a row is gone while it is looked at
   const korean = async (starts = "가나다") => {
     for (let left = 10; ; left--) {
-      try { return await seenNow(starts); } catch (error) { if (!left) throw error; }
+      try { return await seenNow(starts); } catch (error) {
+        if (!left) throw new Error(`no row of ${starts} in ${JSON.stringify(await page.eval(`[...${PANE}.session.el.querySelectorAll(".xterm-rows > div")].map((el) => el.textContent)`))}`, { cause: error });
+      }
       await sleep(200);
     }
   };
@@ -376,137 +388,128 @@ await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), sca
     check(`Korean stands close together in the font ${family || "of Obsidian"}, ${seen.empty.toFixed(1)}% of its cells left empty`, seen.fonts.includes(OWN) && seen.empty > -1 && seen.empty < 15, seen);
   }
   await settings({ fontFamily: "" });
+  await sound("before the letters of two cells");
   // Letters of two cells, in every font and size: more than an eighth of the cells left empty takes a word apart
-  const WIDE = ["가나다뷁", "漢字語鬱", "かなカナ", "「」、。", "ＡＢ（！"];
-  for (const ratio of [1, 2]) {
-    await metrics(1100, 800, ratio);
-    for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Noto Mono", "Noto Sans Mono", "Hack", "Menlo", "Monaco", "SF Mono", "Andale Mono", "PT Mono", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
-      if (family && !await has(family)) continue;
-      const apart = [];
-      let most = 0;
-      for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
-        await settings({ fontFamily: family, fontSize });
-        const empty = await page.eval(`(async () => {
-          const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell;
-          await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H" + ${JSON.stringify(WIDE)}.join("\\r\\n"), done));
-          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-          const rows = [...session.el.querySelectorAll(".xterm-rows > div")];
-          return ${JSON.stringify(WIDE)}.map((text, row) => [...rows[row].children].filter((span) => /[^\\s\\w]/.test(span.textContent)).map((span) => 100 * (parseFloat(getComputedStyle(span).letterSpacing) || 0) / (2 * width)));
-        })()`);
-        WIDE.forEach((text, i) => {
-          const far = empty[i].length > 0 ? Math.max(...empty[i]) : NaN;
-          most = Math.max(most, far);
-          if (!(far < 13) || Math.min(...empty[i]) < -1) apart.push(`${text} at ${fontSize}: ${empty[i].map((v) => v.toFixed(1))}`);
-        });
-      }
-      check(`letters of two cells stand close together in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty`, apart.length === 0, apart);
-    }
-  }
-  // Emoji fill their two cells as well, whatever they are made of, and nothing is cut off. Signs of one cell are none of them: as an emoji, one would be twice as wide.
-  // The font of Windows has no flags, only the letters of the land
-  const EMOJI = ["😀", "✅", "🚀", "⚠️", "❤️", "☑️", "👨‍👩‍👧", "👍🏽", ...(WINDOWS ? [] : ["🇰🇷"]), "1️⃣", "⌚"], SIGNS = ["1", "#", "©", "▶", "✔", "❤"];
-  const uncut = async (look) => {
-    await page.eval(`(() => { const style = document.createElement("style"); style.id = "uncut"; style.textContent = ".inside-tab-terminal-screen .xterm-rows > div { overflow: visible !important; }"; document.head.append(style); return true; })()`);
-    try { return await look(); } finally { await page.eval(`(() => { document.getElementById("uncut").remove(); return true; })()`); }
-  };
-  const drawn = await page.eval(`new FontFace("emoji", 'local("Apple Color Emoji"), local("AppleColorEmoji"), local("Segoe UI Emoji"), local("SegoeUIEmoji"), local("Noto Color Emoji"), local("NotoColorEmoji")').load().then(() => true, () => false)`);
-  if (!drawn) console.log("no font for emoji here, so nothing about them");
-  else for (const ratio of [1, 2]) {
-    await metrics(1100, 800, ratio);
-    for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas"]) {
-      if (family && !await has(family)) continue;
-      const wrong = [];
-      let most = 0;
-      for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
-        await settings({ fontFamily: family, fontSize });
-        // The console of Windows draws its own rows once more in a new size
-        if (WINDOWS) await sleep(600);
-        // As many at once as there are rows in the largest font
-        for (const some of [SIGNS, EMOJI.slice(0, 6), EMOJI.slice(6)]) {
-          const { spans, clip } = await page.eval(`(async () => {
-            const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell, all = ${JSON.stringify(some)};
-            const rows = () => [...session.el.querySelectorAll(".xterm-rows > div")];
-            // Again when the shell wrote its line into it, as it does in a new size
-            for (let left = 20; ; left--) {
-              await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + all.map((sign) => "\\x1b[2K" + sign + "|").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
-              if (all.every((sign, i) => rows()[i]?.textContent.trimEnd() === sign + "|")) break;
-              if (!left) throw new Error("not shown: " + rows().slice(0, all.length).map((row) => row.textContent).join(" "));
-              await new Promise((done) => setTimeout(done, 50));
-            }
-            const buffer = terminal.buffer.active, { x, y } = rows()[0].getBoundingClientRect();
-            return {
-              spans: all.map((sign, i) => {
-                const cells = buffer.getLine(buffer.viewportY + i).getCell(0).getWidth();
-                return { sign, cells, empty: 100 * (parseFloat(getComputedStyle(rows()[i].firstElementChild).letterSpacing) || 0) / (cells * width) };
-              }),
-              clip: { x, y, width: 2 * width, height: (all.length + 1) * height, scale: 1 },
-            };
+  await alone(async () => {
+    const WIDE = ["가나다뷁", "漢字語鬱", "かなカナ", "「」、。", "ＡＢ（！"];
+    for (const ratio of [1, 2]) {
+      await metrics(1100, 800, ratio);
+      for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", "Noto Mono", "Noto Sans Mono", "Hack", "Menlo", "Monaco", "SF Mono", "Andale Mono", "PT Mono", "Cascadia Mono", "Consolas", "Lucida Console", "D2Coding"]) {
+        if (family && !await has(family)) continue;
+        const apart = [];
+        let most = 0;
+        for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
+          await settings({ fontFamily: family, fontSize });
+          const empty = await page.eval(`(async () => {
+            const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell;
+            await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H" + ${JSON.stringify(WIDE)}.join("\\r\\n"), done));
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const rows = [...session.el.querySelectorAll(".xterm-rows > div")];
+            return ${JSON.stringify(WIDE)}.map((text, row) => [...rows[row].children].filter((span) => /[^\\s\\w]/.test(span.textContent)).map((span) => 100 * (parseFloat(getComputedStyle(span).letterSpacing) || 0) / (2 * width)));
           })()`);
-          for (const { sign, cells, empty } of spans) {
-            const two = EMOJI.includes(sign);
-            if (two) most = Math.max(most, empty);
-            if (cells !== (two ? 2 : 1) || (two ? !(empty < 13 && empty > -5) : !(empty > -90))) wrong.push(`${sign} at ${fontSize}: ${cells} cells, ${empty.toFixed(1)}%`);
-          }
-          // The same picture when a row cuts nothing off
-          let cut = true;
-          // What is cut off is so every time, and what a shell writes meanwhile is not
-          for (let left = 3; cut && left > 0; left--) cut = await page.picture(clip) !== await uncut(() => page.picture(clip));
-          if (cut) wrong.push(`cut off at ${fontSize}`);
+          WIDE.forEach((text, i) => {
+            const far = empty[i].length > 0 ? Math.max(...empty[i]) : NaN;
+            most = Math.max(most, far);
+            if (!(far < 13) || Math.min(...empty[i]) < -1) apart.push(`${text} at ${fontSize}: ${empty[i].map((v) => v.toFixed(1))}`);
+          });
         }
+        check(`letters of two cells stand close together in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty`, apart.length === 0, apart);
       }
-      check(`emoji fill their two cells in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty, and none is cut off`, wrong.length === 0, wrong);
     }
-  }
-  // Signs of one cell that a font has wider stay off what stands behind them, and are as large as they are where nothing does
-  const NARROW = ["✔", "❤", "☀", "★", "Ⅷ", "①", "∰", "㏇"];
-  await metrics(1100, 800, 2);
-  for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Cascadia Mono", "Consolas"]) {
-    if (family && !await has(family)) continue;
-    await settings({ fontFamily: family, fontSize: 14 });
-    if (WINDOWS) await sleep(600);
-    const seen = await page.eval(`(async () => {
-      const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell, out = [];
-      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      for (const sign of ${JSON.stringify(NARROW)}) for (const [what, text] of [["a letter", sign + "x"], ["itself", sign + sign], ["a color", sign + "\\x1b[41m \\x1b[0m"], ["nothing", sign + " x"]]) {
-        await new Promise((done) => terminal.write("\\x1b[0m\\x1b[2J\\x1b[H\\x1b[?25l" + text, done));
-        await frames();
-        const buffer = terminal.buffer.active;
-        if (buffer.getLine(buffer.viewportY).getCell(0).getWidth() !== 1) continue;
-        // Drawn again by what is no output
-        terminal.select(0, buffer.viewportY + 5, 1); await frames(); terminal.clearSelection(); await frames();
-        const span = session.el.querySelector(".xterm-rows > div > span"), style = getComputedStyle(span), spacing = parseFloat(style.letterSpacing) || 0;
-        const right = [...session.el.querySelector(".xterm-rows > div").children].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
-        out.push({ sign, what, size: parseFloat(style.fontSize), over: 100 * -spacing / width, moved: Math.abs(right / width - Math.round(right / width)) });
+    // Emoji fill their two cells as well, whatever they are made of, and nothing is cut off. Signs of one cell are none of them: as an emoji, one would be twice as wide.
+    // The font of Windows has no flags, only the letters of the land
+    const EMOJI = ["😀", "✅", "🚀", "⚠️", "❤️", "☑️", "👨‍👩‍👧", "👍🏽", ...(WINDOWS ? [] : ["🇰🇷"]), "1️⃣", "⌚"], SIGNS = ["1", "#", "©", "▶", "✔", "❤"];
+    const uncut = async (look) => {
+      await page.eval(`(() => { const style = document.createElement("style"); style.id = "uncut"; style.textContent = ".inside-tab-terminal-screen .xterm-rows > div { overflow: visible !important; }"; document.head.append(style); return true; })()`);
+      try { return await look(); } finally { await page.eval(`(() => { document.getElementById("uncut").remove(); return true; })()`); }
+    };
+    const drawn = await page.eval(`new FontFace("emoji", 'local("Apple Color Emoji"), local("AppleColorEmoji"), local("Segoe UI Emoji"), local("SegoeUIEmoji"), local("Noto Color Emoji"), local("NotoColorEmoji")').load().then(() => true, () => false)`);
+    if (!drawn) console.log("no font for emoji here, so nothing about them");
+    else for (const ratio of [1, 2]) {
+      await metrics(1100, 800, ratio);
+      for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas"]) {
+        if (family && !await has(family)) continue;
+        const wrong = [];
+        let most = 0;
+        for (const fontSize of [10, 11, 12, 13, 14, 15, 16, 18, 20, 24]) {
+          await settings({ fontFamily: family, fontSize });
+          // As many at once as there are rows in the largest font
+          for (const some of [SIGNS, EMOJI.slice(0, 6), EMOJI.slice(6)]) {
+            const { spans, clip } = await page.eval(`(async () => {
+              const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell, all = ${JSON.stringify(some)};
+              const rows = () => [...session.el.querySelectorAll(".xterm-rows > div")];
+              await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + all.map((sign) => sign + "|").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
+              const buffer = terminal.buffer.active, { x, y } = rows()[0].getBoundingClientRect();
+              return {
+                spans: all.map((sign, i) => {
+                  const cells = buffer.getLine(buffer.viewportY + i).getCell(0).getWidth();
+                  return { sign, cells, empty: 100 * (parseFloat(getComputedStyle(rows()[i].firstElementChild).letterSpacing) || 0) / (cells * width) };
+                }),
+                clip: { x, y, width: 2 * width, height: (all.length + 1) * height, scale: 1 },
+              };
+            })()`);
+            for (const { sign, cells, empty } of spans) {
+              const two = EMOJI.includes(sign);
+              if (two) most = Math.max(most, empty);
+              if (cells !== (two ? 2 : 1) || (two ? !(empty < 13 && empty > -5) : !(empty > -90))) wrong.push(`${sign} at ${fontSize}: ${cells} cells, ${empty.toFixed(1)}%`);
+            }
+            // The same picture when a row cuts nothing off
+            if (await page.picture(clip) !== await uncut(() => page.picture(clip))) wrong.push(`cut off at ${fontSize}`);
+          }
+        }
+        check(`emoji fill their two cells in the font ${family || "of Obsidian"} with ${ratio} dots a pixel, at most ${most.toFixed(1)}% left empty, and none is cut off`, wrong.length === 0, wrong);
       }
-      // Letters whose strokes go over their cells keep their size
-      await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[1;3mfjWQ\\x1b[0;3mfjWQ\\x1b[0;1mfjWQ\\x1b[0mfjWQ한글x", done));
-      await frames();
-      for (const span of session.el.querySelectorAll(".xterm-rows > div:first-child > span")) out.push({ sign: span.textContent, what: "nothing", size: parseFloat(getComputedStyle(span).fontSize), over: 0, moved: 0 });
-      return out;
-    })()`);
-    // The ink itself: how far that of each goes into the next cell, which has a sign of Braille without a dot
-    const clip = await page.eval(`(async () => {
-      const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell;
-      await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + ${JSON.stringify(NARROW)}.map((sign) => sign + "\\u2800").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
-      const { x, y } = session.el.querySelector(".xterm-rows").getBoundingClientRect();
-      return { x, y, width: 2 * width, height: ${NARROW.length} * height, scale: 1 };
-    })()`);
-    const data = await page.picture(clip);
-    const inks = await page.eval(`(async () => {
-      const image = await (${DOTS})("${data}"), { data } = image, row = image.height / ${NARROW.length}, back = [0, 1, 2].map((i) => data[4 * (image.width - 1) + i]);
-      return ${JSON.stringify(NARROW)}.map((sign, i) => {
-        let end = 0;
-        for (let y = Math.round(i * row) + 2; y < Math.round((i + 1) * row) - 2; y++) for (let x = end; x < image.width; x++) if (back.some((v, k) => Math.abs(data[4 * (y * image.width + x) + k] - v) > 60)) end = x + 1;
-        return { sign, into: 100 * (2 * end / image.width - 1) };
-      });
-    })()`);
-    // What has two cells may fill the second one
-    const one = new Set(seen.map(({ sign }) => sign)), far = inks.filter(({ sign, into }) => one.has(sign) && into > 12);
-    check(`and nor does their ink go over it in the font ${family || "of Obsidian"}`, far.length === 0, inks.map(({ sign, into }) => `${sign} ${into.toFixed(0)}`));
-    const wrong = seen.filter(({ what, size, over, moved }) => moved > 0.05 || (what === "nothing" ? size !== 14 : over > 6));
-    check(`signs that are wider than a cell stay off what stands behind them in the font ${family || "of Obsidian"}, ${new Set(seen.filter(({ what, size, over }) => what !== "nothing" && (size !== 14 || over > 6)).map(({ sign }) => sign)).size} of ${NARROW.length}`, wrong.length === 0, wrong.map(({ sign, what, size, over }) => `${sign} before ${what}: ${size.toFixed(1)}, ${over.toFixed(0)}% over`));
-  }
-  await settings({ fontFamily: "", fontSize: 14 });
+    }
+    // Signs of one cell that a font has wider stay off what stands behind them, and are as large as they are where nothing does
+    const NARROW = ["✔", "❤", "☀", "★", "Ⅷ", "①", "∰", "㏇"];
+    await metrics(1100, 800, 2);
+    for (const family of ["", "Courier New", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo", "Cascadia Mono", "Consolas"]) {
+      if (family && !await has(family)) continue;
+      await settings({ fontFamily: family, fontSize: 14 });
+      const seen = await page.eval(`(async () => {
+        const { session } = ${PANE}, { terminal } = session, { width } = terminal._core._renderService.dimensions.css.cell, out = [];
+        const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        for (const sign of ${JSON.stringify(NARROW)}) for (const [what, text] of [["a letter", sign + "x"], ["itself", sign + sign], ["a color", sign + "\\x1b[41m \\x1b[0m"], ["nothing", sign + " x"]]) {
+          await new Promise((done) => terminal.write("\\x1b[0m\\x1b[2J\\x1b[H\\x1b[?25l" + text, done));
+          await frames();
+          const buffer = terminal.buffer.active;
+          if (buffer.getLine(buffer.viewportY).getCell(0).getWidth() !== 1) continue;
+          // Drawn again by what is no output
+          terminal.select(0, buffer.viewportY + 5, 1); await frames(); terminal.clearSelection(); await frames();
+          const span = session.el.querySelector(".xterm-rows > div > span"), style = getComputedStyle(span), spacing = parseFloat(style.letterSpacing) || 0;
+          const right = [...session.el.querySelector(".xterm-rows > div").children].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+          out.push({ sign, what, size: parseFloat(style.fontSize), over: 100 * -spacing / width, moved: Math.abs(right / width - Math.round(right / width)) });
+        }
+        // Letters whose strokes go over their cells keep their size
+        await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[1;3mfjWQ\\x1b[0;3mfjWQ\\x1b[0;1mfjWQ\\x1b[0mfjWQ한글x", done));
+        await frames();
+        for (const span of session.el.querySelectorAll(".xterm-rows > div:first-child > span")) out.push({ sign: span.textContent, what: "nothing", size: parseFloat(getComputedStyle(span).fontSize), over: 0, moved: 0 });
+        return out;
+      })()`);
+      // The ink itself: how far that of each goes into the next cell, which has a sign of Braille without a dot
+      const clip = await page.eval(`(async () => {
+        const { session } = ${PANE}, { terminal } = session, { width, height } = terminal._core._renderService.dimensions.css.cell;
+        await new Promise((done) => terminal.write("\\x1b[2J\\x1b[H\\x1b[?25l" + ${JSON.stringify(NARROW)}.map((sign) => sign + "\\u2800").join("\\r\\n"), () => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const { x, y } = session.el.querySelector(".xterm-rows").getBoundingClientRect();
+        return { x, y, width: 2 * width, height: ${NARROW.length} * height, scale: 1 };
+      })()`);
+      const data = await page.picture(clip);
+      const inks = await page.eval(`(async () => {
+        const image = await (${DOTS})("${data}"), { data } = image, row = image.height / ${NARROW.length}, back = [0, 1, 2].map((i) => data[4 * (image.width - 1) + i]);
+        return ${JSON.stringify(NARROW)}.map((sign, i) => {
+          let end = 0;
+          for (let y = Math.round(i * row) + 2; y < Math.round((i + 1) * row) - 2; y++) for (let x = end; x < image.width; x++) if (back.some((v, k) => Math.abs(data[4 * (y * image.width + x) + k] - v) > 60)) end = x + 1;
+          return { sign, into: 100 * (2 * end / image.width - 1) };
+        });
+      })()`);
+      // What has two cells may fill the second one
+      const one = new Set(seen.map(({ sign }) => sign)), far = inks.filter(({ sign, into }) => one.has(sign) && into > 12);
+      check(`and nor does their ink go over it in the font ${family || "of Obsidian"}`, far.length === 0, inks.map(({ sign, into }) => `${sign} ${into.toFixed(0)}`));
+      const wrong = seen.filter(({ what, size, over, moved }) => moved > 0.05 || (what === "nothing" ? size !== 14 : over > 6));
+      check(`signs that are wider than a cell stay off what stands behind them in the font ${family || "of Obsidian"}, ${new Set(seen.filter(({ what, size, over }) => what !== "nothing" && (size !== 14 || over > 6)).map(({ sign }) => sign)).size} of ${NARROW.length}`, wrong.length === 0, wrong.map(({ sign, what, size, over }) => `${sign} before ${what}: ${size.toFixed(1)}, ${over.toFixed(0)}% over`));
+    }
+    await settings({ fontFamily: "", fontSize: 14 });
+  });
   await mixed();
   // The parts of three syllables, as a Mac writes the names of files
   const parts = "각난닭".normalize("NFD");
@@ -539,8 +542,11 @@ await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9366), sca
     await height(part);
     await metrics(wide, 800, 2);
     await sound(`a program with the whole screen, ${part}% high and ${wide} wide`, `frame-${part}-${wide}`);
+    // Node.js may take a while to start
+    for (let i = 0; i < 50 && await page.eval(CORNERS) !== "┌┐└┘"; i++) await sleep(100);
     const corners = await page.eval(CORNERS), missing = await gaps();
-    check("and its frame is whole, without a gap between two rows", corners === "┌┐└┘" && missing === 0, { corners, missing });
+    const drawn = corners === "┌┐└┘" && missing === 0 ? null : await page.eval(`(() => { const { terminal } = ${PANE}.session, b = terminal.buffer.active; return { size: [terminal.cols, terminal.rows], at: [b.type, b.viewportY, b.baseY], lines: Array.from({ length: terminal.rows }, (_, y) => b.getLine(b.viewportY + y).translateToString(true).replace(/(.)\\1{4,}/g, "$1…$1")) }; })()`);
+    check("and its frame is whole, without a gap between two rows", drawn === null, { corners, missing, drawn });
   }
   for (const family of ["Menlo", ...(WINDOWS ? [] : ["Courier New"]), ""]) {
     await settings({ fontFamily: family });

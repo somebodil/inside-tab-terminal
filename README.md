@@ -68,12 +68,11 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 
 ## State
 
-0.10.1 was checked inside the desktop app of Obsidian 1.16.2 on a Mac, on Windows 11 with PowerShell and on Linux with bash, and in Obsidian 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Ubuntu 24.04 and 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load. In 1.13.4 they were what it does and how smoothly its height changes. On Windows 11 23H2 that of its look failed in places and did not get to its end, with 0.10.0 as well.
+0.10.2 was checked inside the desktop app of Obsidian 1.16.2 on a Mac, on Windows 11 23H2 with PowerShell and on Linux with bash, and in Obsidian 1.13.4, the oldest version it supports, on Linux. Its shell was also checked by itself on Debian 12, Ubuntu 24.04 and Ubuntu 26.04. The checks are those under [Development](#development): what it does, its look in every size and scale, how smoothly its height changes, and heavy load. In 1.13.4 they were what it does and how smoothly its height changes.
 
 What is not as it could be:
 
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
-- **On Windows 11 23H2, PowerShell loses some signs of what is typed or dropped,** such as ’, → and emoji. Korean stays.
 - **On Windows, flags are the letters of the land,** as its font for emoji has no flags.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.
@@ -96,7 +95,7 @@ The scripts in `e2e` run a build inside the desktop app of Obsidian, on a vault 
 - `terminal.mjs`: what the plugin does.
 - `sizes.mjs`: every character in its place in all sizes of the window and the terminal, scales of the screen and fonts, no gaps between the letters that have two cells or around emoji, and nothing cut off at the top or at the bottom. With `strokes:1.25` at the end, after the port, it looks only at the letters and the frames, in every font for a terminal that the system has, on a screen of 1.25 dots a pixel. Its pictures are in the work folder.
 - `smooth.mjs`: how smoothly a terminal gets higher and lower, with the mouse, with keys, to all of the tab and out of sight: whether the line stays under the mouse, how long the frames take, and how often the shell hears of its size. A number after the port makes the computer so many times slower.
-- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, output that would stop Obsidian or end a terminal, many terminals, a closed tab that goes on, and what is left when Obsidian is killed.
+- `stress.mjs`: hundreds of thousands of lines, output without end, large pastes, output that would stop Obsidian or end a terminal, many terminals, a closed tab that goes on, and that nothing is left when Obsidian is killed.
 
 The terminal is drawn by [xterm.js](https://github.com/xtermjs/xterm.js), under the MIT license.
 

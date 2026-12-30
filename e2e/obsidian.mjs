@@ -31,12 +31,15 @@ export function testVault(work, label) {
   };
 }
 
-// Those of the processes that still run, and on Windows also what they started: a shell there is the child of one that
-// hands on what it shows
+// Those of the processes that still run, and on Windows also all that came of them, a line each: a shell there is started by
+// one that hands on what it shows. What was seen of them once is still known when the one that started it is gone
+const parents = new Map();
 export function stillRun(pids) {
   if (process.platform !== "win32") return pids.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
-  const all = execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name)\" }"], { encoding: "utf8" });
-  return all.trim().split(/\r?\n/).filter((line) => line.split(" ").slice(0, 2).some((pid) => pids.includes(Number(pid))));
+  const all = execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name)\" }"], { encoding: "utf8" }).trim().split(/\r?\n/);
+  for (const line of all) parents.set(...line.split(" ", 2).map(Number));
+  const isOf = (pid) => { for (let i = 0; i < 20 && pid; i++, pid = parents.get(pid)) if (pids.includes(pid)) return true; return false; };
+  return all.filter((line) => isOf(Number(line.split(" ")[0])));
 }
 
 // Runs a test with the plugin in Obsidian, says what came of it, and ends. What the test returns is run once Obsidian is stopped
@@ -77,7 +80,8 @@ function openObsidian(t, { work, pluginDir, obsidian, port, scale }) {
   writeFileSync(join(profile, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000003: { path: t.vault, ts: Date.now(), open: true } }, updateDisabled: true }));
   // Linux in a container has no locale, and without one Chromium cannot read paths that are not ASCII.
   const env = process.platform === "linux" ? { LANG: "C.UTF-8", ...process.env } : process.env;
-  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])], { stdio: "ignore", detached: true, env });
+  // No colors at the edges of letters, which come and go: two pictures of the same text are the same
+  const child = spawn(obsidian, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--remote-allow-origins=*", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-first-run", "--disable-lcd-text", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])], { stdio: "ignore", detached: true, env });
   return {
     connect: () => connect(port),
     // Keeps the window of the test out of the way, clear as glass: a minimized one is not drawn, and gives no screenshot.

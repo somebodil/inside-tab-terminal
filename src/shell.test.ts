@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import type { ChildProcess } from 'node:child_process';
 import test from 'node:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { Shell, TOLD, frame, lineIn, shellWord, sizeBytes, startOf } from './shell.ts';
 import type { System } from './shell.ts';
@@ -33,7 +33,7 @@ async function run(command = COMMAND, hears = /./) {
 		ended: (_code, error) => { over = error ?? true; },
 	});
 	const sees = (what: RegExp | 'end') => wait(() => what === 'end' ? over : what.test(shown), () => `no ${String(what)} in ${JSON.stringify(shown)}`);
-	return { shell, until: sees, shown: () => shown, code: () => code, type: (text: string) => shell.type(new TextEncoder().encode(text)) };
+	return { shell, until: sees, shown: () => shown, code: () => code, type: (text: string) => shell.type(text) };
 }
 
 test('a shell has a terminal of the size asked for, takes a new size, and tells its code', { skip: HERE === 'windows' }, async () => {
@@ -63,15 +63,48 @@ test('a shell that is ended takes what runs in it along', { skip: HERE === 'wind
 	assert.throws(() => process.kill(pid, 0));
 });
 
-test('and so does one whose Obsidian was killed: all it hears is the end of its input', { skip: HERE === 'windows' }, async () => {
-	const { shell, until, type, shown } = await run();
-	type('sleep 47 & echo "pids=$!.$$."; wait\r');
-	await until(/pids=\d+\.\d+\./);
-	const pids = /pids=(\d+)\.(\d+)\./.exec(shown())!.slice(1).map(Number);
-	(shell as unknown as { process: ChildProcess }).process.stdin!.end();
-	await until('end');
-	await new Promise((r) => setTimeout(r, 300));
-	for (const pid of pids) assert.throws(() => process.kill(pid, 0));
+/** The processes that run, each with the number of the one that started it and its name. */
+function processes(): { pid: number; parent: number; name: string }[] {
+	const list = HERE === 'windows'
+		? execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | % { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }'], { encoding: 'utf8' })
+		: execFileSync('ps', ['-A', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8' });
+	return list.trim().split(/\r?\n/).map((line) => {
+		const [, pid, parent, name] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)!;
+		return { pid: Number(pid), parent: Number(parent), name };
+	});
+}
+
+/** What a process started, and what that did. */
+function startedBy(pid: number, all = processes()): ReturnType<typeof processes> {
+	return all.filter(({ parent }) => parent === pid).flatMap((one) => [one, ...startedBy(one.pid, all)]);
+}
+
+test('and so does one whose Obsidian is killed, at any moment', async (t) => {
+	const busy = HERE === 'windows' ? 'start /b ping -n 60 127.0.0.1 >nul & ping -n 60 127.0.0.1 >nul' : 'sleep 60 & sleep 60';
+	const app = `
+		const { Shell } = await import(${JSON.stringify(new URL('./shell.ts', import.meta.url).href)});
+		const events = { shown: () => {}, ended: () => {} };
+		const shells = [1, 2, 3].map(() => { const shell = new Shell('${HERE}', 80, 24); shell.start(${JSON.stringify(COMMAND)}, process.cwd(), events); return shell; });
+		shells[0].type(${JSON.stringify(`${busy}\r`)});
+		console.log('on');`;
+	// Sooner than the shell is there, and later.
+	for (const after of [0, 300, 700, 1200, 2500, 5000]) {
+		await t.test(`after ${after} ms`, async () => {
+			const killed = spawn(process.execPath, ['--input-type=module', '-e', app], { stdio: ['ignore', 'pipe', 'inherit'] });
+			await new Promise((r) => killed.stdout.once('data', r));
+			await new Promise((r) => setTimeout(r, after));
+			const started = startedBy(killed.pid!);
+			killed.kill('SIGKILL');
+			assert.ok(started.length > 0);
+			let left = started;
+			// What a console has in it has five seconds to end.
+			for (const start = Date.now(); left.length > 0 && Date.now() - start < 20_000;) {
+				await new Promise((r) => setTimeout(r, 200));
+				left = processes().filter(({ pid, parent, name }) => started.some((one) => (one.pid === pid && one.name === name) || one.pid === parent));
+			}
+			assert.deepEqual(left, []);
+		});
+	}
 });
 
 test('it leaves alone what another terminal of the same number has, when its shell is over', { skip: HERE !== 'linux' }, async () => {
@@ -150,7 +183,27 @@ test('the frames of the console of Windows', () => {
 });
 
 test('Windows starts in UTF-8, and a language is given only where there is none', () => {
-	assert.match(startOf('powershell.exe', 'windows', 80, 24, {}, 'x').env.TERMINAL_COMMAND!, /chcp 65001 >nul & powershell\.exe"$/);
-	assert.equal(startOf('bash', 'mac', 80, 24, {}, 'x').env.LC_CTYPE, 'UTF-8');
-	assert.equal(startOf('bash', 'mac', 80, 24, { LANG: 'ko_KR.UTF-8' }, 'x').env.LC_CTYPE, undefined);
+	assert.match(startOf('powershell.exe', 'C:\\a', 'windows', 80, 24, {}, 'x').env.TERMINAL_COMMAND!, /chcp 65001 >nul & powershell\.exe"$/);
+	assert.equal(startOf('bash', '/a', 'mac', 80, 24, {}, 'x').env.LC_CTYPE, 'UTF-8');
+	assert.equal(startOf('bash', '/a', 'mac', 80, 24, { LANG: 'ko_KR.UTF-8' }, 'x').env.LC_CTYPE, undefined);
+});
+
+test('signs that no keyboard has arrive on Windows, in their order', { skip: HERE !== 'windows', timeout: 60_000 }, async () => {
+	const codes = (text: string) => Array.from({ length: text.length }, (_, i) => text.charCodeAt(i)).join();
+	// eslint-disable-next-line no-control-regex -- the codes that a terminal shows nothing for
+	const bare = (text: string) => text.replace(/\x1b\[[\d;?]*[ -/]*[@-~]|\r?\n/g, '');
+	const program = 'process.stdin.setRawMode(true).on(`data`,d=>{s+=d;if(d.includes(`!`)){console.log(require(`crypto`).createHash(`md5`).update(s).digest(`hex`));process.exit()}});s=``;console.log(`on`)';
+	const own = await run(`"${process.execPath}" -e "${program}"`);
+	await own.until(/on/);
+	const signs = 'a→한😀b é’日…'.repeat(20);
+	for (const sign of signs) own.type(sign);
+	own.type(`${signs}!`);
+	await wait(() => own.shown().includes(createHash('md5').update(`${signs}${signs}!`).digest('hex')), () => own.shown());
+	own.shell.end();
+	const shell = await run('powershell.exe -NoLogo -NoProfile');
+	await shell.until(/>/);
+	await new Promise((r) => setTimeout(r, 1000));
+	shell.type("'<' + ('→…😀한'.ToCharArray().ForEach{ [int]$_ } -join ',') + '>'\r");
+	await wait(() => bare(shell.shown()).includes(`<${codes('→…😀한')}>`), () => shell.shown());
+	shell.shell.end();
 });

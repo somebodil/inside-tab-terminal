@@ -288,8 +288,11 @@ await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9367) }, a
   // One that is still busy, too
   await type("sleep 600\r");
   await sleep(300);
+  const ran = stillRun(shells);
   return async () => {
-    await sleep(WINDOWS ? 4000 : 1500);
-    check("an Obsidian that is killed leaves no shell", shells.length > 0 && stillRun(shells).length === 0, stillRun(shells));
+    // On Windows, one that does not hear that its terminal closes has a few seconds
+    for (let i = 0; i < (WINDOWS ? 12 : 3) && stillRun(shells).length > 0; i++) await sleep(500);
+    const stay = stillRun(shells);
+    check("an Obsidian that is killed leaves nothing of its shells", ran.length >= shells.length && shells.length > 0 && stay.length === 0, { ran: ran.length, stay });
   };
 });

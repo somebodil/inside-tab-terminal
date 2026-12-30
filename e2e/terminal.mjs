@@ -1407,8 +1407,10 @@ const widths = async () => {
   const samples = { "한": 2, "😀": 2, "✅": 2, "⚠️": 2, "👨‍👩‍👧": 2, "👍🏽": 2, "🇰🇷": 2, "é": 1, "→": 1 };
   await focusTerminal();
   await enter(`${CLEAR}; node -e "for (const s of process.argv.slice(1)) console.log(s + '|')" ${Object.keys(samples).join(" ")}`);
-  await sleep(1500);
-  const is = await page.eval(`(() => { const b = ${PANE}.session.terminal.buffer.active, out = []; for (let y = 0; y < b.length; y++) { const line = b.getLine(y); if (/^\\S+\\|$/.test(line.translateToString(true).trimEnd())) for (let x = 0; x < 6; x++) if (line.getCell(x)?.getChars() === "|") out.push(x); } return out; })()`);
+  const seen = () => page.eval(`(() => { const b = ${PANE}.session.terminal.buffer.active, out = []; for (let y = 0; y < b.length; y++) { const line = b.getLine(y); if (/^\\S+\\|$/.test(line.translateToString(true).trimEnd())) for (let x = 0; x < 6; x++) if (line.getCell(x)?.getChars() === "|") out.push(x); } return out; })()`);
+  let is = await seen();
+  // Node.js may take a while to start
+  for (let i = 0; i < 50 && is.length < Object.keys(samples).length; i++) { await sleep(200); is = await seen(); }
   await page.screenshot(join(work, "widths.png"));
   check("a character has as many cells as the programs that draw around it give it", JSON.stringify(is) === JSON.stringify(Object.values(samples)), is);
 };
@@ -1501,6 +1503,34 @@ const selected = async () => {
   const back = await seen();
   await page.send("Emulation.clearDeviceMetricsOverride");
   check("nor when the width changed behind another tab", back.drawn === 0 && back.text === "", back);
+  // What it typed goes again
+  await typed("\x7f\x7f");
+};
+
+// One has scrolled up and down again, and then the lines get other breaks and their old ones back
+const scrolled = async () => {
+  await open("a.md");
+  await focusTerminal();
+  await enter(`${CLEAR}; node -e "for (let i = 0; i < 40; i++) console.log((i % 4 ? 'line ' : 'long '.repeat(12)) + i)"`);
+  await shows(/line 39/);
+  const width = (px) => page.eval(`(async () => { ${PANE}.el.style.width = "${px ? `${px}px` : ""}"; await new Promise((done) => setTimeout(done, ${WINDOWS ? 1000 : 300})); return true; })()`);
+  const at = () => page.eval(`(() => { const { terminal } = ${PANE}.session, core = terminal._core, { baseY, viewportY } = terminal.buffer.active; return { baseY, viewportY, bar: Math.round(core._viewport._scrollableElement.getScrollPosition().scrollTop / core._renderService.dimensions.css.cell.height), cols: terminal.cols }; })()`);
+  const where = await page.eval(`(() => { const r = ${PANE}.session.el.getBoundingClientRect(); return { x: r.x + 100, y: r.y + r.height / 2 }; })()`);
+  const wheel = async (deltaY) => { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...where, deltaX: 0, deltaY }); await sleep(300); };
+  await width(320);
+  await wheel(-300);
+  const up = await at();
+  await wheel(3000);
+  const first = await at();
+  await width(0);
+  const wide = await at();
+  await width(320);
+  const again = await at();
+  await wheel(-20);
+  const turned = await at();
+  await width(0);
+  check("in another width the scroll bar is where the text is, and the wheel goes on from there", up.viewportY < up.baseY && first.viewportY === first.baseY && [first, wide, again].every(({ viewportY, bar }) => viewportY === bar) && again.viewportY === again.baseY && again.viewportY - turned.viewportY <= 3, { up, first, wide, again, turned });
+  await page.eval(`(() => { ${PANE}.session.terminal.scrollToBottom(); return true; })()`);
 };
 
 // Turned off in the moment in which a terminal opens
@@ -1524,6 +1554,6 @@ const off = async () => {
 await inObsidian(t, { work, pluginDir, obsidian, port: Number(port ?? 9365) }, async (opened) => {
   page = opened;
   await shell();
-  const parts = { height, moving, maximizing, header, crossing, hotkeys, several, reopening, files, names, find, links, drops, selected, widths, look, off };
+  const parts = { height, moving, maximizing, header, crossing, hotkeys, several, reopening, files, names, find, links, drops, selected, scrolled, widths, look, off };
   for (const name of chosenParts?.split(",") ?? Object.keys(parts)) await parts[name]();
 });

@@ -225,6 +225,10 @@ export class Session {
 			const { start, end } = selected;
 			terminal.select(start.x, start.y, (end.y - start.y) * cols + end.x - start.x);
 		}
+		// Once one has scrolled, xterm.js keeps the line of then for its scroll bar in every other size, and the next turn of
+		// the wheel goes on from there. Without that line it takes the one that is seen. Its API has nothing for it.
+		const { _core: core } = terminal as { _core?: { _viewport?: { _latestYDisp?: number } } };
+		if (core?._viewport) core._viewport._latestYDisp = undefined;
 		// Else the scroll bar, and the place that one had scrolled to, follow in the next frame only.
 		this.draw();
 		if (!this.grown) this.rest();
@@ -382,7 +386,10 @@ export class Session {
 
 	/** Has xterm.js draw now, and not in the next frame. Its API has nothing for it. */
 	private draw(): void {
-		const { _core: core } = this.terminal as { _core?: { _renderService?: { _renderDebouncer?: { _innerRefresh?(): void } } } };
+		const { _core: core } = this.terminal as { _core?: { _renderService?: { _pausedResizeTask?: { flush?(): void }; _renderDebouncer?: { _innerRefresh?(): void } } } };
+		// While it is out of sight it puts another size off, and until it finds that it is seen it would scroll up by the rows
+		// that it has no more, and stay there.
+		core?._renderService?._pausedResizeTask?.flush?.();
 		core?._renderService?._renderDebouncer?._innerRefresh?.();
 	}
 
@@ -441,7 +448,7 @@ export class Session {
 	}
 
 	private typed(text: string): void {
-		if (this.shell) this.shell.type(new TextEncoder().encode(text));
+		if (this.shell) this.shell.type(text);
 		else if (text === '\r') this.start();
 	}
 

@@ -4,11 +4,12 @@
  * runs (shell.ts), so the plugin carries no binary. The language is the C# 5
  * of Windows PowerShell.
  *
- * It starts the command line in TERMINAL_COMMAND with a console of TERMINAL_COLUMNS by
- * TERMINAL_ROWS, and writes what that shows to its output. Its input comes in
+ * It starts the command line in TERMINAL_COMMAND, in the folder TERMINAL_FOLDER, with a console of
+ * TERMINAL_COLUMNS by TERMINAL_ROWS, and writes what that shows to its output. Its input comes in
  * frames, a byte and a length of 4 bytes and so many bytes: 0 is typed into
- * the console, 1 is its new size (columns and rows, 2 bytes each). The end of
- * the input closes the console.
+ * the console, 1 is its new size (columns and rows, 2 bytes each), 2 is text
+ * that goes in key by key. The end of the input closes the console: that is
+ * also all that is heard of an Obsidian that was killed.
  */
 export const CONPTY = `
 using System;
@@ -33,6 +34,10 @@ public static class TerminalConsole {
 		public int Length, Usage, ProcessId; public IntPtr Heap; public int Module, Threads, Parent, Priority, Flags;
 		[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
 	}
+	[StructLayout(LayoutKind.Explicit, Size = 20)] struct Key {
+		[FieldOffset(0)] public ushort Kind; [FieldOffset(4)] public int Down; [FieldOffset(8)] public ushort Times;
+		[FieldOffset(10)] public ushort Code; [FieldOffset(14)] public ushort Sign; [FieldOffset(16)] public uint Held;
+	}
 	[StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int ProcessId, ThreadId; }
 
 	[DllImport("kernel32", SetLastError = true)] static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr security, int size);
@@ -49,41 +54,114 @@ public static class TerminalConsole {
 	[DllImport("kernel32")] static extern bool FreeConsole();
 	[DllImport("kernel32")] static extern bool AttachConsole(int process);
 	[DllImport("kernel32")] static extern int GetConsoleProcessList(int[] processes, int count);
+	[DllImport("kernel32", CharSet = CharSet.Unicode)] static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr like);
+	[DllImport("kernel32")] static extern bool WriteConsoleInputW(SafeFileHandle input, Key[] keys, int count, out int written);
+	[DllImport("user32", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char sign);
 	[DllImport("kernel32", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
 	[DllImport("kernel32", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint time);
 	[DllImport("kernel32", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out int code);
+
+	// What runs in a console that closes is told so, and has five seconds to end.
+	const int Patience = 6000;
 
 	static IntPtr console;
 	static Started started;
 	static readonly object closing = new object();
 	static bool closed;
+	// What ran in the console when it closed, and how long ago that is.
+	static readonly List<Process> inside = new List<Process>();
+	static readonly Stopwatch since = new Stopwatch();
 
 	static void Check(bool done) { if (!done) throw new Win32Exception(Marshal.GetLastWin32Error()); }
 
-	// The programs that draw a console and were started by this one: that of its own, and that of the shell.
-	static List<int> Hosts() {
-		List<int> found = new List<int>();
+	// The program that draws the console: Windows starts it as a child of this one.
+	static Process Host() {
+		Process host = null;
 		int self = Process.GetCurrentProcess().Id;
 		IntPtr all = CreateToolhelp32Snapshot(2, 0);
 		Entry entry = new Entry();
 		entry.Length = Marshal.SizeOf(typeof(Entry));
 		for (bool more = Process32FirstW(all, ref entry); more; more = Process32NextW(all, ref entry)) {
-			if (entry.Parent == self && entry.Name.ToLowerInvariant() == "conhost.exe") found.Add(entry.ProcessId);
+			if (entry.Parent == self && entry.Name.ToLowerInvariant() == "conhost.exe") host = Held(entry.ProcessId) ?? host;
 		}
 		CloseHandle(all);
-		return found;
+		return host;
 	}
 
-	static void Close() {
-		lock (closing) { if (closed) return; closed = true; }
-		// A shell that is only starting is not in its console yet, and would not
-		// hear that this closes.
+	// A process with its handle, which is taken now: the number may be that of another program later.
+	static Process Held(int id) {
+		try { Process process = Process.GetProcessById(id); IntPtr held = process.Handle; return process; }
+		catch (Exception) { return null; /* it has ended meanwhile */ }
+	}
+
+	static void EndBy(Process process, long time) {
+		try { if (!process.WaitForExit((int)Math.Max(0, time - since.ElapsedMilliseconds))) process.Kill(); }
+		catch (Exception) { /* it has ended meanwhile */ }
+	}
+
+	// Goes into the console of the shell. One that is only starting is not in it yet.
+	static bool Attach() {
 		FreeConsole();
 		for (int i = 0; i < 100 && WaitForSingleObject(started.Process, 0) != 0; i++) {
-			if (AttachConsole(started.ProcessId)) { FreeConsole(); break; }
+			// Ctrl+C there is for the shell, not for this program.
+			if (AttachConsole(started.ProcessId)) { SetConsoleCtrlHandler(IntPtr.Zero, true); return true; }
 			Thread.Sleep(50);
 		}
-		ClosePseudoConsole(console);
+		return false;
+	}
+
+	// Presses a key for each sign of a text.
+	static bool Press(string text) {
+		lock (closing) {
+			if (closed || !Attach()) return false;
+			try {
+				using (SafeFileHandle input = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+					if (input.IsInvalid) return false;
+					for (int from = 0; from < text.Length; from += 1000) {
+						Key[] keys = new Key[2 * Math.Min(1000, text.Length - from)];
+						for (int i = 0; i < keys.Length; i++) {
+							char sign = text[from + i / 2];
+							// Its key and what is held with it (Shift, Ctrl), if a keyboard has it.
+							short key = sign < 128 ? VkKeyScanW(sign) : (short)0;
+							if (key == -1) key = 0;
+							keys[i].Kind = keys[i].Times = 1;
+							keys[i].Down = 1 - i % 2;
+							keys[i].Code = (ushort)(key & 255);
+							keys[i].Sign = sign;
+							keys[i].Held = ((key & 256) != 0 ? 16u : 0) | ((key & 512) != 0 ? 8u : 0);
+						}
+						int written;
+						if (!WriteConsoleInputW(input, keys, keys.Length, out written)) return from > 0;
+					}
+					return true;
+				}
+			} finally { FreeConsole(); }
+		}
+	}
+
+	// Closes the console, and ends what has not heard it.
+	static void Close() {
+		lock (closing) {
+			if (!closed) {
+				closed = true;
+				// What is not in it yet would not hear that it closes.
+				if (Attach()) {
+					int[] ids = new int[256];
+					int count = Math.Min(GetConsoleProcessList(ids, ids.Length), ids.Length), self = Process.GetCurrentProcess().Id;
+					for (int i = 0; i < count; i++) {
+						Process process = ids[i] == self ? null : Held(ids[i]);
+						if (process != null) inside.Add(process);
+					}
+					FreeConsole();
+				}
+				since.Start();
+				// It waits for the program that draws the console, which at times hangs while it ends.
+				Thread close = new Thread(delegate() { ClosePseudoConsole(console); });
+				close.IsBackground = true;
+				close.Start();
+			}
+		}
+		foreach (Process process in inside) EndBy(process, Patience);
 	}
 
 	static bool Fill(Stream from, byte[] bytes, int count) {
@@ -95,35 +173,38 @@ public static class TerminalConsole {
 		return true;
 	}
 
-	static void Type(Stream from, Stream to) {
+	static void Type(Stream from, FileStream to) {
+		Stopwatch typed = Stopwatch.StartNew();
 		try {
 			byte[] head = new byte[5];
 			while (Fill(from, head, 5)) {
 				byte[] bytes = new byte[BitConverter.ToInt32(head, 1)];
 				if (!Fill(from, bytes, bytes.Length)) break;
-				if (head[0] == 0) { to.Write(bytes, 0, bytes.Length); to.Flush(); }
-				else lock (closing) {
+				if (head[0] != 1) {
+					// What was typed just before has to be there first: the console has read
+					// it after this, and has a moment to take it in.
+					if (head[0] == 2 && typed.ElapsedMilliseconds < 200) { to.Flush(true); Thread.Sleep(10); }
+					if (head[0] == 2 && Press(Encoding.UTF8.GetString(bytes))) continue;
+					to.Write(bytes, 0, bytes.Length);
+					to.Flush();
+					typed.Restart();
+				} else lock (closing) {
 					Size size; size.Columns = BitConverter.ToInt16(bytes, 0); size.Rows = BitConverter.ToInt16(bytes, 2);
 					if (!closed) ResizePseudoConsole(console, size);
 				}
 			}
 		} catch (IOException) {}
 		Close();
-		// All that is in the console is told to end, and has five seconds for it.
-		// One that has not heard it even so would stay.
-		if (WaitForSingleObject(started.Process, 6000) == 0) return;
-		AttachConsole(started.ProcessId);
-		int[] inside = new int[256];
-		int count = Math.Min(GetConsoleProcessList(inside, inside.Length), inside.Length), self = Process.GetCurrentProcess().Id;
-		for (int i = 0; i < count; i++) {
-			try { if (inside[i] != self) Process.GetProcessById(inside[i]).Kill(); } catch (Exception) { /* it has ended meanwhile */ }
-		}
 	}
 
 	static void Show(Stream from, Stream to) {
+		byte[] bytes = new byte[65536];
+		bool heard = true;
 		try {
-			byte[] bytes = new byte[65536];
-			for (int read; (read = from.Read(bytes, 0, bytes.Length)) > 0;) { to.Write(bytes, 0, read); to.Flush(); }
+			// Read to the end also when nobody takes it any more: a console that cannot write does not close.
+			for (int read; (read = from.Read(bytes, 0, bytes.Length)) > 0;) {
+				try { if (heard) { to.Write(bytes, 0, read); to.Flush(); } } catch (IOException) { heard = false; }
+			}
 		} catch (IOException) {}
 	}
 
@@ -135,18 +216,13 @@ public static class TerminalConsole {
 
 	public static int Run() {
 		Take("TERMINAL_CONSOLE");
-		string command = Take("TERMINAL_COMMAND");
+		string command = Take("TERMINAL_COMMAND"), folder = Take("TERMINAL_FOLDER");
 		Size size; size.Columns = short.Parse(Take("TERMINAL_COLUMNS")); size.Rows = short.Parse(Take("TERMINAL_ROWS"));
 		SafeFileHandle inputRead, inputWrite, outputRead, outputWrite;
 		Check(CreatePipe(out inputRead, out inputWrite, IntPtr.Zero, 0));
 		Check(CreatePipe(out outputRead, out outputWrite, IntPtr.Zero, 0));
-		List<int> before = Hosts();
 		Marshal.ThrowExceptionForHR(CreatePseudoConsole(size, inputRead, outputWrite, 0, out console));
-		Process host = null;
-		foreach (int id in Hosts()) {
-			// Its handle is taken now: the number may be that of another program later.
-			try { if (!before.Contains(id)) { host = Process.GetProcessById(id); IntPtr held = host.Handle; } } catch (Exception) { host = null; }
-		}
+		Process host = Host();
 
 		IntPtr length = IntPtr.Zero;
 		InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref length);
@@ -160,7 +236,7 @@ public static class TerminalConsole {
 		// An app that was started in a group of its own ignores Ctrl+C, and
 		// hands that down to all that it starts: here it ends.
 		SetConsoleCtrlHandler(IntPtr.Zero, false);
-		Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, 0x80000, IntPtr.Zero, null, ref startup, out started));
+		Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, 0x80000, IntPtr.Zero, folder, ref startup, out started));
 		inputRead.Close();
 		outputWrite.Close();
 
@@ -177,9 +253,8 @@ public static class TerminalConsole {
 		// What is still to be shown comes while the console closes.
 		Close();
 		show.Join(2000);
-		// At times it hangs while it ends, and would stay for good. What still
-		// runs in it has five seconds to end.
-		try { if (host != null && !host.WaitForExit(6000)) host.Kill(); } catch (Exception) { /* it has ended meanwhile */ }
+		// Left to itself, one that hangs would stay for good.
+		if (host != null) EndBy(host, Patience + 1000);
 		return code;
 	}
 }

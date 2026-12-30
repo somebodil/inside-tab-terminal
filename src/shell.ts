@@ -22,12 +22,14 @@ export interface Start {
 	program: string;
 	args: string[];
 	env: Record<string, string | undefined>;
+	/** Where it runs, if not in the folder of the shell. */
+	cwd?: string;
 }
 
 const quoted = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** How a shell is started: `command` is a line as one types it, such as `bash -l`, and `mark` what tells its codes from those of others. */
-export function startOf(command: string, system: System, columns: number, rows: number, env: Record<string, string | undefined>, mark: string): Start {
+export function startOf(command: string, folder: string, system: System, columns: number, rows: number, env: Record<string, string | undefined>, mark: string): Start {
 	const own: Start['env'] = {
 		TERM: 'xterm-256color',
 		COLORTERM: 'truecolor',
@@ -37,13 +39,19 @@ export function startOf(command: string, system: System, columns: number, rows: 
 		TERM_PROGRAM_VERSION: undefined,
 	};
 	if (system === 'windows') {
+		// What Node.js starts there, Windows ends in the moment in which Obsidian is
+		// killed, but not what that has started. So PowerShell is started by `cmd`:
+		// it hears the end of its input, and closes the console as it always does.
+		const run = "$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition $env:TERMINAL_CONSOLE; exit [TerminalConsole]::Run()";
 		return {
-			program: 'powershell.exe',
-			args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
-				"$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition $env:TERMINAL_CONSOLE; exit [TerminalConsole]::Run()"],
+			program: 'cmd.exe',
+			args: ['/d', '/s', '/c', `"powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${run}""`],
+			// `cmd` cannot be in a folder of the network, and says so.
+			cwd: env.SystemRoot ?? 'C:\\Windows',
 			env: {
 				...own,
 				TERMINAL_CONSOLE: CONPTY,
+				TERMINAL_FOLDER: folder,
 				// UTF-8, as most tools of programming write, whatever the language of Windows.
 				TERMINAL_COMMAND: `cmd.exe /d /c "chcp 65001 >nul & ${command}"`,
 				TERMINAL_COLUMNS: String(columns),
@@ -87,7 +95,7 @@ export function startOf(command: string, system: System, columns: number, rows: 
 }
 
 /** A frame of the input of conpty.ts. */
-export function frame(kind: 0 | 1, bytes: Uint8Array): Uint8Array {
+export function frame(kind: 0 | 1 | 2, bytes: Uint8Array): Uint8Array {
 	const framed = new Uint8Array(5 + bytes.length);
 	framed[0] = kind;
 	new DataView(framed.buffer).setInt32(1, bytes.length, true);
@@ -102,6 +110,13 @@ export function sizeBytes(columns: number, rows: number): Uint8Array {
 	view.setInt16(2, rows, true);
 	return bytes;
 }
+
+/**
+ * A sign that is neither ASCII nor a letter, such as an arrow, a curly quote or an emoji. As text, the console of Windows
+ * makes Alt and digits of it, which PowerShell drops.
+ */
+// eslint-disable-next-line no-control-regex -- all of ASCII
+const NO_KEY = /[^\x00-\x7f\p{L}]/u;
 
 /** The name of the shell that a line starts, without its folder. */
 function nameOf(command: string): string {
@@ -156,11 +171,13 @@ export class Shell {
 	}
 
 	start(command: string, folder: string, events: ShellEvents): void {
-		const { program, args, env } = startOf(lineIn(folder, command), this.system, ...this.size, process.env, this.mark);
+		const { program, args, env, cwd = folder } = startOf(lineIn(folder, command), folder, this.system, ...this.size, process.env, this.mark);
 		const child = this.process = spawn(program, args, {
-			cwd: folder,
+			cwd,
 			env: { ...process.env, ...env },
 			windowsHide: true,
+			// The quotes are there already.
+			windowsVerbatimArguments: true,
 			// A group of its own, to end all of it at once.
 			detached: this.system !== 'windows',
 		});
@@ -198,8 +215,11 @@ export class Shell {
 		return null;
 	}
 
-	type(bytes: Uint8Array): void {
-		this.process?.stdin.write(this.system === 'windows' ? frame(0, bytes) : bytes);
+	/** Types text, or the bytes of what a terminal reports. */
+	type(typed: string | Uint8Array): void {
+		const windows = this.system === 'windows';
+		const bytes = typeof typed === 'string' ? new TextEncoder().encode(typed) : typed;
+		this.process?.stdin.write(windows ? frame(typeof typed === 'string' && NO_KEY.test(typed) ? 2 : 0, bytes) : bytes);
 	}
 
 	resize(columns: number, rows: number): void {
