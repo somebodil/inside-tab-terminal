@@ -73,6 +73,7 @@ It carries no binary. The terminal device comes from `script` on a Mac and on Li
 What is not as it could be:
 
 - **On Windows, Korean, Japanese or Chinese text may show twice.** Windows PowerShell 5.1 does so to text that its progress bar covered for a moment. `cls` clears it.
+- **On Windows 11 23H2, PowerShell loses some signs of what is typed or dropped,** such as ’, → and emoji. Korean stays.
 - **On Windows, flags are the letters of the land,** as its font for emoji has no flags.
 - **On Windows, rows may be lost from view when the terminal gets lower.** The console of Windows keeps only what fits.
 - **Frames that programs draw have small gaps between the rows** in a font whose lines are shorter than a row, such as Monaco, and on Linux by one dot of the screen. Menlo and Cascadia Mono have none.

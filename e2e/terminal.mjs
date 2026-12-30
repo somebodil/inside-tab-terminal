@@ -1202,14 +1202,14 @@ const files = async () => {
   await open("a.md");
   if (!(await state()).shown) { await press(page, "F12", ["Alt"]); await shows(PROMPT); }
   await focusTerminal();
-  await enter("exit");
+  await enter("exit 0");
   for (let i = 0; i < 50 && (await state()).panes; i++) await sleep(100);
   const ended = await state();
   check("a shell that ends takes its terminal along", ended.panes === 0 && ended.inNote, ended);
 
   await press(page, "F12", ["Alt"]);
   await shows(PROMPT);
-  await enter(`${CLEAR}; echo 'b.md:1:9 한글 a.md:3'`);
+  await enter(`${CLEAR}; echo 'b.md:1:9 한글 a.md:3 a.md:1:99 a.md:99:9'`);
   await sleep(800);
   const cursor = () => page.eval(`(() => { const v = app.workspace.getMostRecentLeaf().view, c = v.editor.getCursor(); return { file: v.file.path, line: c.line, ch: c.ch }; })()`);
   await clickText("b.md:1:9");
@@ -1217,6 +1217,11 @@ const files = async () => {
   await clickText("a.md:3");
   const here = await cursor();
   check("a click on a place opens the file above the terminal there, also after Korean", there.file === "b.md" && there.line === 0 && there.ch === 8 && after.inNote && after.shown && here.file === "a.md" && here.line === 2, { there, after, here });
+  await clickText("a.md:1:99");
+  const beyondLine = await cursor();
+  await clickText("a.md:99:9");
+  const beyondEnd = await cursor();
+  check("a place that the file no longer has is the nearest one", beyondLine.line === 0 && beyondLine.ch === 7 && beyondEnd.line === 3 && beyondEnd.ch === 0, { beyondLine, beyondEnd });
 
   await focusTerminal();
   await enter("exit 7");

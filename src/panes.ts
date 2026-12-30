@@ -233,8 +233,11 @@ export class Panes extends Component implements SessionHost, PaneHost {
 		// Before the place is scrolled to, in the room that the note has then.
 		pane.maximize(false);
 		await pane.leaf.openFile(file, { active: true, eState: { line, column } });
-		// Obsidian takes a note to the line only.
-		if (pane.leaf.view instanceof MarkdownView) pane.leaf.view.editor.setCursor(line, column);
+		// Obsidian takes a note to the line only. A place that the file no longer has would be an error, or in another line.
+		if (pane.leaf.view instanceof MarkdownView) {
+			const { editor } = pane.leaf.view, there = Math.min(Math.max(0, line), editor.lastLine());
+			editor.setCursor(there, Math.min(column, editor.getLine(there).length));
+		}
 		this.focusNote(pane.leaf);
 	}
 
