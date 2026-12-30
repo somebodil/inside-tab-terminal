@@ -1,6 +1,6 @@
 {
   "name": "inside-tab-terminal",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "A terminal inside the tab of a note, below its text. Each tab has its own, and it goes with the tab.",
   "private": true,
   "type": "module",
